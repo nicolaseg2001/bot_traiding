@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mesa de 6 agentes para memecoins de Solana. SOLO SIMULADO: no pide claves, no usa billetera, no envia ordenes.
+"""Mesa de agentes para memecoins de Solana y otras redes (las que GoPlus puede auditar). SOLO SIMULADO: no pide claves, no usa billetera, no envia ordenes.
 Necesita Python 3.9 o mas nuevo. No hay que instalar nada mas.   Uso: python agentes.py"""
 import csv, io, json, os, sqlite3, sys, threading, time, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,7 +17,8 @@ ESCANEO_S, GUARDIA_S = 20, 5   # segundos entre escaneos de monedas nuevas / ent
 ESPERA_MAX = 20           # minutos que una moneda puede quedar en espera antes de descartarla y dejar lugar a otras
 MAX_RADAR = 120           # monedas vigiladas a la vez
 COMISION = 0.01           # 1% por compra y 1% por venta (supuesto: pozo + deslizamiento)
-COSTO_RED = 0.02          # dolares fijos por cada orden (supuesto)
+COSTO_RED = 0.02          # dolares fijos por cada orden en Solana (supuesto); las otras redes usan su costo de REDES
+RED_CARA = 0.05           # no opera en una red cuya orden cuesta mas del 5% de la compra (Ethereum con compras de $2)
 FRENO_DIA = 0.10          # si cae esto, no compra mas hasta 00:00 UTC
 EDAD_MIN, EDAD_MAX = 0, 6 * 60          # minutos: con mas de 6 h solo entra si esta en maximo historico
 ATH_MARGEN = 3            # % debajo del maximo historico que todavia cuenta como "en maximo"
@@ -31,13 +32,31 @@ LP_MIN = 90               # % minimo de liquidez bloqueada o quemada
 INSIDERS_MAX = 20         # % maximo en billeteras vinculadas entre si
 VOL_MAX = 3               # Regla 7: volumen de 1 h mayor a 3 veces la liquidez = compras y ventas falsas
 SUBA_1H_MAX = 100         # Regla 7: ya subio mas de 100% en 1 h = se llega tarde
-FRENO_SOL_24H = -5        # freno de mercado: no compra si SOL cayo mas de 5% en 24 h
-FRENO_MIEDO = 20          # freno de mercado: no compra si el indice de miedo y codicia esta debajo de 20
+FRENO_SOL_24H = -5        # freno de mercado: si SOL cayo mas de 5% en 24 h compra a menor tamano
+FRENO_MIEDO = 20          # freno de mercado: con miedo debajo de 20 compra a menor tamano
+PREFILTRO_REVISAR = 600   # una moneda que no cumple se vuelve a mirar a los 10 min (puede juntar liquidez o compradores)
+FRENO_FACTOR = 0.5        # con mercado malo compra a la mitad del tamano (1% en vez de 2%)
 MERCADO_S = 600           # cada cuantos segundos se consulta el estado general del mercado
+
+# Redes: id en DexScreener -> (id en GeckoTerminal, id de cadena en GoPlus, costo supuesto por orden en dolares)
+# Solana se audita con RugCheck; las demas con GoPlus. Una red que no esta aca no se opera: no se puede auditar.
+REDES = {"solana": ("solana", None, 0.02), "ethereum": ("eth", "1", 3.0), "bsc": ("bsc", "56", 0.10),
+         "base": ("base", "8453", 0.05), "arbitrum": ("arbitrum", "42161", 0.05), "polygon": ("polygon_pos", "137", 0.02),
+         "optimism": ("optimism", "10", 0.05), "avalanche": ("avax", "43114", 0.05), "robinhood": ("robinhood", "4663", 0.05),
+         "sonic": ("sonic", "146", 0.05), "abstract": ("abstract", "2741", 0.05), "berachain": ("berachain", "80094", 0.05),
+         "linea": ("linea", "59144", 0.05), "blast": ("blast", "81457", 0.05), "unichain": ("unichain", "130", 0.05),
+         "monad": ("monad", "143", 0.05), "zksync": ("zksync", "324", 0.05), "mantle": ("mantle", "5000", 0.05)}
+DE_GECKO = {v[0]: k for k, v in REDES.items()}
+
+def clave(red, dir):   # Solana guarda la direccion sola (compatible con lo anterior); las otras redes llevan "red:" adelante
+    return dir if red == "solana" else f"{red}:{dir}"
+def partes(k):
+    return k.split(":", 1) if ":" in k else ("solana", k)
+def costo_red(k): return REDES.get(partes(k)[0], (0, 0, COSTO_RED))[2]
 
 AGENTES = {
     "FINDER": "Escanea pares nuevos y aplica las reglas 1, 2 y 7",
-    "AUDITOR": "Revisa contrato y tenedores y aplica las reglas 3 y 4",
+    "AUDITOR": "Revisa contrato y tenedores (RugCheck en Solana, GoPlus en las otras redes) y aplica las reglas 3 a 6",
     "JUDGE": "Puntua sobrevivientes y exige 80 o mas",
     "STAGER": f"Calcula el {POSICION_PCT:.0%} del libro y fija el stop antes de entrar",
     "CLOSER": "Vigila salidas, stops y transferencia del creador",
@@ -55,6 +74,7 @@ class API:
 
     # Pools recien creados en GeckoTerminal: solo entran los que ya tienen la liquidez minima (Regla 1)
     GECKO = "https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page={}"
+    TENDENCIA = "https://api.geckoterminal.com/api/v2/networks/trending_pools?page=1"   # todas las redes
     GECKO_PAGINAS = 2         # 2 consultas por escaneo (cada 20 s = 6 por minuto): debajo del limite publico de 30 por minuto
     NO_SON_MONEDAS = {"So11111111111111111111111111111111111111112",   # SOL envuelto
                       "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",  # USDC
@@ -62,13 +82,15 @@ class API:
 
     def gecko(self):
         vistas = {}
-        for pg in range(1, self.GECKO_PAGINAS + 1):
-            for p in self.get(self.GECKO.format(pg)).get("data") or []:
+        urls = [self.GECKO.format(pg) for pg in range(1, self.GECKO_PAGINAS + 1)] + [self.TENDENCIA]
+        for u in urls:
+            for p in self.get(u).get("data") or []:
                 liq = float((p.get("attributes") or {}).get("reserve_in_usd") or 0)
                 base = (((p.get("relationships") or {}).get("base_token") or {}).get("data") or {}).get("id", "")
-                mint = base.split("_", 1)[-1]
-                if liq >= LIQ_MIN and base.startswith("solana_") and mint not in self.NO_SON_MONEDAS:
-                    vistas[mint] = []
+                red, _, dir = base.rpartition("_")
+                red = DE_GECKO.get(red)
+                if liq >= LIQ_MIN and red and dir and dir not in self.NO_SON_MONEDAS:
+                    vistas[clave(red, dir)] = []
         return vistas
 
     def nuevas(self):
@@ -83,25 +105,28 @@ class API:
             except Exception as e:
                 falla = e; continue
             for t in datos if isinstance(datos, list) else []:
-                mint = t.get("tokenAddress")
-                if t.get("chainId") == "solana" and mint:
-                    links = vistas.get(mint) or t.get("links") or []
-                    vistas[mint] = links
+                dir, red = t.get("tokenAddress"), t.get("chainId")
+                if red in REDES and dir:
+                    k = clave(red, dir)
+                    vistas[k] = vistas.get(k) or t.get("links") or []
         if not vistas and falla: raise falla   # solo es error si fallaron todas las listas
         return list(vistas.items())
 
-    def mercado(self, mint, par=None):
-        return leer_mercado(self.get(f"https://api.dexscreener.com/latest/dex/tokens/{mint}"), mint, par)
+    def mercado(self, k, par=None):
+        red, dir = partes(k)
+        return leer_mercado(self.get(f"https://api.dexscreener.com/latest/dex/tokens/{dir}"), dir, par, red)
 
     def mercados(self, mints, pares=None):
         """Hasta 30 monedas por consulta en vez de una por una: el escaneo pasa de ~1 minuto a pocos segundos."""
-        pares, out = pares or {}, {}
-        for i in range(0, len(mints), 30):
-            grupo = mints[i:i + 30]
-            ps = self.get("https://api.dexscreener.com/tokens/v1/solana/" + ",".join(grupo))
-            if not isinstance(ps, list): raise ValueError("respuesta inesperada")
-            for mint in grupo:
-                out[mint] = leer_mercado({"pairs": ps}, mint, pares.get(mint))
+        pares, out, por_red = pares or {}, {}, {}
+        for k in mints: por_red.setdefault(partes(k)[0], []).append(k)
+        for red, ks in por_red.items():
+            for i in range(0, len(ks), 30):
+                grupo = ks[i:i + 30]
+                ps = self.get(f"https://api.dexscreener.com/tokens/v1/{red}/" + ",".join(partes(k)[1] for k in grupo))
+                if not isinstance(ps, list): raise ValueError("respuesta inesperada")
+                for k in grupo:
+                    out[k] = leer_mercado({"pairs": ps}, partes(k)[1], pares.get(k), red)
         return out
 
     def general(self):
@@ -110,21 +135,27 @@ class API:
         miedo = int(self.get("https://api.alternative.me/fng/?limit=1")["data"][0]["value"])
         return dict(sol24=round(sol, 1), miedo=miedo, t=time.time())
 
-    def ath(self, par):
+    def ath(self, par, red="solana"):
         """Maximo historico del par en dolares (velas diarias de GeckoTerminal, incluye el dia de hoy)."""
-        l = self.get(f"https://api.geckoterminal.com/api/v2/networks/solana/pools/{par}/ohlcv/day?limit=1000")["data"]["attributes"]["ohlcv_list"]
+        l = self.get(f"https://api.geckoterminal.com/api/v2/networks/{REDES[red][0]}/pools/{par}/ohlcv/day?limit=1000")["data"]["attributes"]["ohlcv_list"]
         return max(float(x[2]) for x in l) if l else None
 
-    def cadena(self, mint, par):
-        return leer_cadena(self.get(f"https://api.rugcheck.xyz/v1/tokens/{mint}/report"), par)
+    def cadena(self, k, par):
+        red, dir = partes(k)
+        if red == "solana": return leer_cadena(self.get(f"https://api.rugcheck.xyz/v1/tokens/{dir}/report"), par)
+        d = self.get(f"https://api.gopluslabs.io/api/v1/token_security/{REDES[red][1]}?contract_addresses={dir}")
+        r = {a.lower(): v for a, v in (d.get("result") or {}).items()}.get(dir.lower())
+        if not r: raise ValueError("GoPlus todavía no tiene el informe")
+        return leer_goplus(r, par)
 
 
-def leer_mercado(d, mint, par=None):
+def leer_mercado(d, mint, par=None, red="solana"):
     """None = la fuente respondio bien y la moneda no tiene mercado. Un error de red lanza excepcion: no es lo mismo."""
     if not isinstance(d, dict) or "pairs" not in d:
         raise ValueError("respuesta inesperada")
-    ps = [p for p in d["pairs"] or [] if p.get("chainId") == "solana" and p.get("priceUsd")
-          and (p.get("baseToken") or {}).get("address") == mint]
+    igual = (lambda a: a == mint) if red == "solana" else (lambda a: str(a).lower() == mint.lower())   # en EVM da igual mayuscula o minuscula
+    ps = [p for p in d["pairs"] or [] if p.get("chainId") == red and p.get("priceUsd")
+          and igual((p.get("baseToken") or {}).get("address"))]
     if not ps:
         return None
     L = lambda p: (p.get("liquidity") or {}).get("usd") or 0
@@ -138,8 +169,8 @@ def leer_mercado(d, mint, par=None):
     return dict(simbolo=p["baseToken"].get("symbol") or mint[:6], nombre=p["baseToken"].get("name") or "",
                 par=p.get("pairAddress"), url=p.get("url") or "", dex=p.get("dexId"), precio=float(p["priceUsd"]), liq=L(p),
                 fdv=p.get("fdv") or 0, vol=(p.get("volume") or {}).get("h1") or 0, compras=h1.get("buys") or 0,
-                ventas=h1.get("sells") or 0, c5=ch.get("m5") or 0, c1h=ch.get("h1") or 0,
-                edad=round((time.time() * 1000 - nac) / 60000) if nac else None, sol=sol)
+                ventas=h1.get("sells") or 0, c5=ch.get("m5") or 0, c1h=ch.get("h1") or 0, c24=ch.get("h24") or 0,
+                edad=round((time.time() * 1000 - nac) / 60000) if nac else None, sol=sol if red == "solana" else None, red=red)
 
 
 def leer_cadena(d, par):
@@ -161,6 +192,28 @@ def leer_cadena(d, par):
                 trampa=bool(ext.get("permanentDelegate") or ext.get("transferHook") or ext.get("nonTransferable")),
                 holders=d.get("totalHolders"))
 
+MUERTAS = ("0x0000000000000000000000000000000000000000", "0x000000000000000000000000000000000000dead")
+
+def leer_goplus(r, par):
+    """Informe de GoPlus (redes tipo Ethereum) llevado a la misma forma que el de RugCheck. Los % de GoPlus vienen de 0 a 1."""
+    f = lambda x: float(r.get(x) or 0)
+    si = lambda *xs: any(str(r.get(x)) == "1" for x in xs)
+    pozos = {str(x.get("pair", "")).lower() for x in r.get("dex") or []} | {str(x.get("pool_manager", "")).lower() for x in r.get("dex") or []}
+    pozos.add(str(par or "").lower())
+    hold = [h for h in r.get("holders") or [] if str(h.get("address", "")).lower() not in pozos and str(h.get("address", "")).lower() not in MUERTAS
+            and str(h.get("is_locked")) != "1"]
+    lps = r.get("lp_holders") or []
+    lp = round(100 * sum(float(h.get("percent") or 0) for h in lps if str(h.get("is_locked")) == "1" or str(h.get("address", "")).lower() in MUERTAS), 1) if lps else None
+    peligros = [n for x, n in (("is_honeypot", "no se puede vender (honeypot)"), ("cannot_sell_all", "no deja vender todo"), ("cannot_buy", "no deja comprar"),
+                               ("honeypot_with_same_creator", "el creador ya hizo otra estafa")) if si(x)]
+    return dict(riesgo=None, peligros=peligros, emitir=si("is_mintable"), congelar=si("is_blacklisted", "transfer_pausable"),
+                lp=lp, top10=round(100 * sum(float(h.get("percent") or 0) for h in hold[:10]), 1),
+                dev=round(100 * max(f("creator_percent"), f("owner_percent")), 2), insiders=0.0, rug=bool(peligros),
+                impuesto=round(100 * max(f("buy_tax"), f("sell_tax"), f("transfer_tax")), 1),
+                trampa=si("hidden_owner", "can_take_back_ownership", "selfdestruct", "owner_change_balance", "slippage_modifiable",
+                          "personal_slippage_modifiable", "trading_cooldown", "is_proxy") or str(r.get("is_open_source")) == "0",
+                holders=int(r.get("holder_count") or 0))
+
 # ---------------- AGENTES: devuelven (estado, motivo). ok / espera (se revisa despues) / veto (definitivo) ----------------
 OK = ("ok", "Sin problemas")
 
@@ -179,6 +232,19 @@ def francotirador(o, m, c):
     if m["c1h"] > SUBA_1H_MAX: return "veto", f"Regla 7: ya subió {m['c1h']:.0f}% en 1 h; se llega tarde"
     return OK
 
+def prefiltro(m):
+    """Filtro en origen: solo entra al radar la moneda que ya cumple las reglas numericas.
+    Devuelve '' si entra, o el motivo corto si no (se vuelve a mirar en PREFILTRO_REVISAR s)."""
+    if not m: return "sin mercado"
+    if m["edad"] is None: return "edad desconocida"
+    if m["liq"] < LIQ_MIN: return "liquidez baja"
+    if m["compras"] + m["ventas"] == 0: return "sin operaciones"
+    if m["fdv"] and m["liq"] > m["fdv"]: return "liquidez mayor al valor"
+    if m["vol"] > VOL_MAX * m["liq"]: return "volumen inflado"
+    if m["c1h"] > SUBA_1H_MAX: return "ya subio mucho"
+    if m["edad"] > EDAD_MAX and m["c24"] <= 0: return "vieja y en baja"   # no puede estar en maximo historico si baja en 24 h
+    return ""
+
 def ed_txt(mins): return f"{mins // 60} h" if mins < 2880 else f"{mins // 1440} días"
 
 def liquidez(o, m, c):
@@ -191,13 +257,13 @@ def estafa(o, m, c):
     if c["dev"] is not None and c["dev"] > DEV_MAX: return "veto", f"Regla 4: el creador tiene {c['dev']}%"
     if c["emitir"]: return "veto", "Regla 4: autoridad de emisión no renunciada"
     # Regla 5: anti-estafa con los datos de RugCheck
-    if c["rug"]: return "veto", "Regla 5: RugCheck la marca como estafa"
+    if c["rug"]: return "veto", "Regla 5: marcada como estafa" + (f" ({', '.join(c['peligros'])})" if c["peligros"] else "")
     if c["congelar"]: return "veto", "Regla 5: el creador puede congelar las monedas"
     if c["trampa"]: return "veto", "Regla 5: el contrato puede bloquear o quitar monedas al transferir"
     if c["impuesto"]: return "veto", f"Regla 5: cobra {c['impuesto']}% de impuesto al transferir"
     if c["insiders"] > INSIDERS_MAX: return "veto", f"Regla 5: billeteras vinculadas tienen {c['insiders']}%, máximo {INSIDERS_MAX}%"
     # Regla 6: liquidez bloqueada, para que el creador no pueda retirarla
-    if c["lp"] is None: return "espera", "Regla 6: RugCheck todavía no informa la liquidez bloqueada de este par"
+    if c["lp"] is None: return "espera", "Regla 6: todavía no se informa la liquidez bloqueada de este par"
     if c["lp"] < LP_MIN: return "veto", f"Regla 6: solo {c['lp']:.0f}% de la liquidez está bloqueada, mínimo {LP_MIN}%"
     return OK
 
@@ -217,14 +283,14 @@ def juez(o, m, c):
 
 FUN = dict(FINDER=francotirador, AUDITOR=estafa, JUDGE=juez)
 
-def desglose_venta(tokens, precio, liq):
+def desglose_venta(tokens, precio, liq, red=COSTO_RED):
     """(cobrado, comision, red, deslizamiento) de vender: cuanto menos liquidez queda, peor el precio. Sin liquidez se cobra 0."""
     g, r = tokens * precio, liq / 2
     if r <= 0 or g <= 0: return 0.0, 0.0, 0.0, max(0.0, g)
     b = g * r / (r + g); com = b * COMISION
-    return max(0.0, b - com - COSTO_RED), com, COSTO_RED, g - b
+    return max(0.0, b - com - red), com, red, g - b
 
-def venta_neta(tokens, precio, liq): return desglose_venta(tokens, precio, liq)[0]
+def venta_neta(tokens, precio, liq, red=COSTO_RED): return desglose_venta(tokens, precio, liq, red)[0]
 
 ESTAFA = ("liquidez", "sin compradores")   # motivos de cierre que cuentan como estafa o mercado muerto
 
@@ -259,6 +325,7 @@ class Motor:
             if o.get("fin") and r and r[0] == "veto" and r[1].startswith("Regla 1"): o["fin"] = False   # vetadas por la regla vieja de liquidez: se revisan de nuevo
             elif any(v[0] == "veto" for v in o.get("res", {}).values()): self.descartar(mint)
         self.error, self.ult_scan, self.ult_guardia, self.ctx, self.cupo_ath = "", 0, 0, None, 0
+        self.rechazo, self.pref = {}, {}   # filtro en origen: monedas que no cumplen (se revisan a los 10 min) y conteo por motivo
         self.ev("SISTEMA", "", "", "Simulador iniciado")
 
     def descartar(self, mint):
@@ -278,7 +345,7 @@ class Motor:
         if ag in self.S["ag"]: self.S["ag"][ag]["ult"] = f"{sim}: {txt}"
 
     def valor(self, p):   # sin operaciones en la ultima hora nadie paga ese precio: vale 0 hasta que vuelva a operarse
-        return 0.0 if p.get("sin_ops") else venta_neta(p["tokens"], p["precio"], p["liq"])
+        return 0.0 if p.get("sin_ops") else venta_neta(p["tokens"], p["precio"], p["liq"], p.get("costo_red", COSTO_RED))
     def total(self): return self.S["caja"] + sum(self.valor(p) for p in self.S["pos"].values())
 
     def freno(self):
@@ -287,20 +354,28 @@ class Motor:
         if t <= self.S["dia0"] * (1 - FRENO_DIA): return f"Freno del día: perdió más de {FRENO_DIA:.0%} hoy"
         h = time.localtime().tm_hour
         if HORARIO_CERRADO[0] <= h < HORARIO_CERRADO[1]: return f"Fuera de horario: no compra entre las {HORARIO_CERRADO[0]}:00 y las {HORARIO_CERRADO[1]}:00"
-        x = self.ctx   # si el dato tiene mas de 1 h (la fuente fallo), no se usa para frenar
+        return "Pausado por vos" if self.S["pausa"] else ""
+
+    def mercado_malo(self):
+        x = self.ctx   # si el dato tiene mas de 1 h (la fuente fallo), no se usa
         if x and time.time() - x["t"] < 3600:
             if x["sol24"] <= FRENO_SOL_24H: return f"Freno de mercado: SOL {x['sol24']:+.1f}% en 24 h (límite {FRENO_SOL_24H}%)"
             if x["miedo"] < FRENO_MIEDO: return f"Freno de mercado: miedo extremo ({x['miedo']}/100, mínimo {FRENO_MIEDO})"
-        return "Pausado por vos" if self.S["pausa"] else ""
+        return ""
+
+    def aviso(self):
+        f, m = self.freno(), self.mercado_malo()
+        if m: m += f": compra a {FRENO_FACTOR:.0%} del tamaño ({POSICION_PCT * FRENO_FACTOR:.0%} del libro)"
+        return " · ".join(x for x in (f, m) if x)
 
     # --- escaneo ---
     def escanear(self):
         fallas, self.cupo_ath = 0, ATH_POR_ESCANEO
         if not self.ctx or time.time() - self.ctx["t"] > MERCADO_S:
             try:
-                antes = self.freno(); self.ctx = self.api.general(); ahora = self.freno()
-                if ahora != antes and "mercado" in (ahora + antes):
-                    self.ev("SISTEMA", "", "", ahora + ": no compra hasta que mejore" if "mercado" in ahora else "Se levantó el freno de mercado: vuelve a comprar")
+                antes = self.mercado_malo(); self.ctx = self.api.general(); ahora = self.mercado_malo()
+                if bool(ahora) != bool(antes):
+                    self.ev("SISTEMA", "", "", ahora + f": compra a {FRENO_FACTOR:.0%} del tamaño" if ahora else "Se levantó el freno de mercado: vuelve al tamaño normal")
             except Exception:
                 pass   # sin dato nuevo se sigue con el ultimo (vale 1 h)
         try:
@@ -309,6 +384,22 @@ class Motor:
             nuevas, fallas = [], 1; self.error = f"No se pudo leer la lista de monedas ({type(e).__name__})"
         with self.lock:
             O = self.S["obs"]; ya = {x["mint"] for x in self.S["cerradas"]} | set(self.S["descartadas"]) | set(self.S["pos"])
+        ahora = time.time()
+        self.rechazo = {k: v for k, v in self.rechazo.items() if ahora - v[0] < PREFILTRO_REVISAR}
+        nuevas = [(k, l) for k, l in nuevas if k not in O and k not in ya and k not in self.rechazo]
+        if nuevas:
+            try:
+                pm = self.api.mercados([k for k, _ in nuevas])
+                ok = []
+                compra = self.total() * POSICION_PCT
+                for k, l in nuevas:
+                    mot = "red cara" if costo_red(k) > RED_CARA * compra else prefiltro(pm.get(k))
+                    if mot: self.rechazo[k] = (ahora, mot); self.pref[mot] = self.pref.get(mot, 0) + 1
+                    else: ok.append((k, l)); self.pref["entran"] = self.pref.get("entran", 0) + 1
+                nuevas = ok
+            except Exception as e:
+                nuevas, fallas = [], fallas + 1; self.error = f"Falla de datos ({type(e).__name__})"
+        with self.lock:
             for k in [k for k, o in O.items() if not o["fin"] and time.time() - o["t"] > ESPERA_MAX * 60]:
                 self.ev("DESCARTE", O[k]["m"]["simbolo"] if O[k]["m"] else k[:6], "FINDER", f"{ESPERA_MAX} min en espera sin cumplir las reglas: deja lugar a otra")
                 self.descartar(k)
@@ -342,7 +433,7 @@ class Motor:
         if m["edad"] and m["edad"] > EDAD_MAX:   # maximo historico: se consulta cada 5 min por moneda y con cupo por escaneo
             if time.time() - o.get("at", 0) > 300 and self.cupo_ath > 0:
                 self.cupo_ath -= 1
-                try: o["ath"], o["at"] = self.api.ath(m["par"]), time.time()
+                try: o["ath"], o["at"] = self.api.ath(m["par"], m.get("red", "solana")), time.time()
                 except Exception: pass
             if o.get("ath"): m["ath"] = max(o["ath"], m["precio"])
         for nom, fn in FUN.items():
@@ -365,7 +456,8 @@ class Motor:
 
     def comprar(self, mint, m, riesgo):
         S = self.S
-        usd = round(self.total() * POSICION_PCT, 2)
+        pct = POSICION_PCT * (FRENO_FACTOR if self.mercado_malo() else 1)
+        usd = round(self.total() * pct, 2)
         ahora = time.time()
         S["entradas"] = [t for t in S["entradas"] if t > ahora - 3600]
         if mint in S["pos"] or self.freno() or len(S["pos"]) >= MAX_ABIERTAS:
@@ -374,16 +466,18 @@ class Motor:
             return
         if S["caja"] < usd:
             return
-        neto, r = (usd - COSTO_RED) * (1 - COMISION), m["liq"] / 2
+        cr = costo_red(mint)
+        neto, r = (usd - cr) * (1 - COMISION), m["liq"] / 2
         S["caja"] -= usd
-        self.gasto((usd - COSTO_RED) * COMISION, COSTO_RED, neto * neto / (r + neto))
-        S["pos"][mint] = dict(mint=mint, sim=m["simbolo"], url=m["url"], par=m["par"], usd=usd, tokens=neto / m["precio"] * r / (r + neto),
+        self.gasto((usd - cr) * COMISION, cr, neto * neto / (r + neto))
+        sim = m["simbolo"] if m.get("red", "solana") == "solana" else f"{m['simbolo']} ({m['red']})"
+        S["pos"][mint] = dict(mint=mint, sim=sim, costo_red=cr, url=m["url"], par=m["par"], usd=usd, tokens=neto / m["precio"] * r / (r + neto),
                               entrada=m["precio"], precio=m["precio"], liq=m["liq"], liq0=m["liq"], pico=m["precio"], t=time.time(),
                               stop=STOP, vendido=0, cobrado=0.0, faltas=0, riesgo=riesgo, h5=[], cerrar=False)
         S["entradas"].append(ahora)
         S["obs"][mint]["fin"] = True
-        self.ev("COMPRA", m["simbolo"], "STAGER",
-                f"Entrada ${usd:.2f}; stop {STOP}%; tamaño {POSICION_PCT:.0%} del libro. {riesgo}")
+        self.ev("COMPRA", sim, "STAGER",
+                f"Entrada ${usd:.2f}; stop {STOP}%; tamaño {pct:.0%} del libro{' (mercado malo)' if pct < POSICION_PCT else ''}. {riesgo}")
         self.guardar()
 
     # --- guardia: hilo propio, no espera al escaneo ---
@@ -425,7 +519,7 @@ class Motor:
             return self.cerrar(mint, f"La liquidez cayó {100 * (1 - p['liq'] / p['liq0']):.0f}% desde la compra: posible retiro del creador")
         if pct <= p["stop"]: return self.cerrar(mint, f"Límite de pérdida ({pct:.0f}%); stop fijo")
         if pct >= TOMA_1 and p["vendido"] < 50:
-            v, *k = desglose_venta(p["tokens"] / 2, p["precio"], p["liq"]); self.gasto(*k)
+            v, *k = desglose_venta(p["tokens"] / 2, p["precio"], p["liq"], p.get("costo_red", COSTO_RED)); self.gasto(*k)
             p["tokens"] /= 2
             p["vendido"] = max(p["vendido"], 50)
             p["cobrado"] += v
@@ -433,7 +527,7 @@ class Motor:
             self.ev("VENTA", p["sim"], "CLOSER", f"Vendió 50% con el precio +{pct:.0f}%: cobró ${v:.2f}")
             self.guardar()
         if TOMA_2 and pct >= TOMA_2 and p["vendido"] >= 50 and p["vendido"] < 75:
-            v, *k = desglose_venta(p["tokens"] / 2, p["precio"], p["liq"]); self.gasto(*k)
+            v, *k = desglose_venta(p["tokens"] / 2, p["precio"], p["liq"], p.get("costo_red", COSTO_RED)); self.gasto(*k)
             p["tokens"] /= 2
             p["vendido"] = 75
             p["cobrado"] += v
@@ -445,7 +539,7 @@ class Motor:
 
     def cerrar(self, mint, motivo):
         p = self.S["pos"].pop(mint); v = self.valor(p); self.S["caja"] += v
-        if v > 0: self.gasto(*desglose_venta(p["tokens"], p["precio"], p["liq"])[1:])
+        if v > 0: self.gasto(*desglose_venta(p["tokens"], p["precio"], p["liq"], p.get("costo_red", COSTO_RED))[1:])
         g = p["cobrado"] + v - p["usd"]
         self.S["cerradas"].append(dict(mint=mint, sim=p["sim"], url=p["url"], abierta=p["t"], cerrada=time.time(), usd=p["usd"], cobrado=p["cobrado"] + v,
                                        ganancia=g, pct=100 * g / p["usd"], motivo=motivo, riesgo=p["riesgo"]))
@@ -474,7 +568,7 @@ class Motor:
         with self.lock:
             S = self.S; c = S["cerradas"]; eq = self.db.execute("select t,v,sol from eq order by t").fetchall()
             paso = max(1, len(eq) // 400)
-            return dict(ahora=time.time(), capital=CAPITAL, total=self.total(), caja=S["caja"], inicio=S["inicio"], freno=self.freno(), pausa=S["pausa"], error=self.error, mercado=self.ctx, cuadre=self.cuadre(),
+            return dict(ahora=time.time(), capital=CAPITAL, total=self.total(), caja=S["caja"], inicio=S["inicio"], freno=self.aviso(), filtro=self.pref, pausa=S["pausa"], error=self.error, mercado=self.ctx, cuadre=self.cuadre(),
                         scan=self.ult_scan, guardia=self.ult_guardia, sol=S["sol"], sol0=S["sol0"], eq=eq[::paso] + eq[-1:],
                         agentes=[dict(n=a, d=d, **S["ag"][a]) for a, d in AGENTES.items()],
                         pos=[dict(p, valor=self.valor(p), gan=p["cobrado"] + self.valor(p) - p["usd"]) for p in S["pos"].values()],
