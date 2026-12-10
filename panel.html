@@ -1,0 +1,260 @@
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mesa de agentes · Simulado</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%23050d0b%27/%3E%3Cellipse cx=%2716%27 cy=%2716%27 rx=%2713%27 ry=%276%27 fill=%27none%27 stroke=%27%234ff0b0%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%274%27 fill=%27%23ff7b66%27/%3E%3C/svg%3E"><style>
+:root{--bg:#050d0b;--p:#0a1613;--p2:#0d1c18;--l:#17302a;--l2:#21423a;--t:#d8efe6;--g:#6d8880;--g2:#4a625b;--v:#4ff0b0;--v2:#2fbf86;--r:#ff7b66;--a:#f3c04f;--z:#7cc8ff;
+--mono:"JetBrains Mono","Cascadia Mono","SF Mono",Consolas,ui-monospace,monospace;--sans:"Inter","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}html{background:var(--bg)}
+body{margin:0;color:var(--t);font:13px/1.45 var(--mono);font-variant-numeric:tabular-nums;background:radial-gradient(1200px 600px at 70% -10%,#0f2a22 0,transparent 60%),var(--bg);min-height:100vh}
+main{max-width:1440px;margin:auto;padding:14px 14px 50px}
+a{color:var(--z);text-decoration:none}a:hover{text-decoration:underline}
+button,.b{font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--t);background:var(--p2);border:1px solid var(--l2);border-radius:6px;padding:7px 11px;cursor:pointer;white-space:nowrap}
+button:hover,.b:hover{border-color:var(--v2);color:var(--v);text-decoration:none}
+:focus-visible{outline:2px solid var(--v);outline-offset:2px}
+.v{color:var(--v)}.r{color:var(--r)}.a{color:var(--a)}.g{color:var(--g)}.z{color:var(--z)}
+
+/* encabezado */
+header{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;padding:4px 2px 12px}
+.logo{width:54px;height:54px;border:1px solid var(--l2);border-radius:12px;background:var(--p);display:grid;place-items:center;box-shadow:0 0 24px #4ff0b01a inset}
+.eye{font-size:10px;letter-spacing:.16em;color:var(--g);text-transform:uppercase}.eye i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--v);margin-right:7px;box-shadow:0 0 8px var(--v);vertical-align:1px}
+h1{font:800 26px/1.1 var(--sans);margin:3px 0 2px;letter-spacing:-.01em;display:flex;align-items:center;gap:10px;flex-wrap:wrap}h1 .sl{color:var(--g2);font-weight:400}h1 .co{color:var(--r)}
+.pill{font:700 10px var(--mono);letter-spacing:.1em;text-transform:uppercase;padding:3px 8px;border-radius:5px;display:inline-block;white-space:nowrap;border:1px solid transparent}
+.pv{background:#4ff0b01f;color:var(--v);border-color:#4ff0b04d}.pr{background:#ff7b661f;color:var(--r);border-color:#ff7b664d}.pa{background:#f3c04f1f;color:var(--a);border-color:#f3c04f4d}.pg{background:#ffffff0d;color:var(--g);border-color:var(--l2)}
+.pfill{background:var(--v);color:#04130d}.pafill{background:var(--a);color:#1b1300}
+.sub{font-size:11px;color:var(--g)}
+.sp{flex:1}
+.hs{display:flex;gap:26px}.hs div{min-width:84px}.hs small{display:block;font-size:10px;letter-spacing:.14em;color:var(--g);text-transform:uppercase}.hs b{font-size:17px;font-weight:600}
+.clock{text-align:right}.clock b{font:700 26px var(--mono);letter-spacing:.02em}.clock b small{font-size:12px;color:var(--g);margin-left:4px}.clock div{font-size:10px;letter-spacing:.14em;color:var(--g)}
+.acts{display:flex;gap:8px;align-items:center}
+
+/* cinta */
+.tape{display:flex;align-items:center;gap:12px;border-block:1px solid var(--l);background:#071310;margin:0 -14px 12px;padding:6px 14px;overflow:hidden}
+.tape .pill{flex:none}.tw{overflow:hidden;flex:1;mask-image:linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent)}
+.tr{display:inline-flex;gap:28px;white-space:nowrap;animation:corre var(--dur,60s) linear infinite;padding-left:10px}.tr span{font-size:11px;color:var(--g)}.tr b{font-weight:600;margin-right:6px}
+@keyframes corre{to{transform:translateX(-50%)}}
+.av{border:1px solid #f3c04f55;background:#f3c04f12;color:var(--a);border-radius:8px;padding:9px 13px;margin-bottom:12px}.av:empty{display:none}
+
+/* grilla */
+.desk{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:10px}
+.s3{grid-column:span 3}.s4{grid-column:span 4}.s5{grid-column:span 5}.s6{grid-column:span 6}.s8{grid-column:span 8}.s12{grid-column:span 12}
+.col{display:flex;flex-direction:column;gap:10px;min-width:0}
+@media(max-width:1100px){.s3,.s4,.s5{grid-column:span 6}.s8{grid-column:span 12}}
+@media(max-width:760px){.desk>*{grid-column:span 12!important}.hs{display:none}.ov.cnt,.ov.best{display:none}.ov.sig{bottom:40px;max-width:calc(100% - 28px)}.leg{left:14px;right:auto;bottom:12px}.orb .leg{flex-wrap:wrap}.orb{min-height:400px}.clock{text-align:left}}
+.pn{background:linear-gradient(180deg,var(--p2),var(--p));border:1px solid var(--l);border-radius:10px;padding:12px 14px;min-width:0;position:relative}
+.ph{display:flex;align-items:baseline;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.ph h2{margin:0;font:700 11px var(--mono);letter-spacing:.14em;text-transform:uppercase}.ph h2::before{content:"◆";color:var(--v);margin-right:8px;font-size:9px}
+.ph .sub{font-size:11px}.ph .rt{margin-left:auto;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--g)}
+.live::before{content:"●";color:var(--v);margin-right:5px;animation:late 1.6s infinite}@keyframes late{50%{opacity:.25}}
+.vac{padding:18px 4px;color:var(--g);font-size:12px}
+
+/* billetera */
+.lab{font-size:10px;letter-spacing:.14em;color:var(--g);text-transform:uppercase;display:flex;justify-content:space-between}
+.big{font:700 40px/1.1 var(--sans);letter-spacing:-.02em;margin:4px 0 10px;text-shadow:0 0 28px currentColor}
+.big.v{text-shadow:0 0 26px #4ff0b066}.big.r{text-shadow:0 0 26px #ff7b6655}
+.today{display:flex;align-items:center;gap:10px;border:1px solid var(--l2);border-radius:7px;padding:6px 10px;font-size:12px;margin-bottom:12px}.today .sp{flex:1}
+.tri{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.tri b{display:block;font-size:17px;font-weight:600;margin-top:2px}
+.bar{height:4px;border-radius:3px;background:var(--l);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--v2),var(--v));box-shadow:0 0 8px var(--v)}
+.mini{display:flex;justify-content:space-between;font-size:10px;color:var(--g);margin-top:4px;letter-spacing:.06em}
+
+/* tablas */
+.tb{overflow:auto;max-height:470px}.tb thead th{position:sticky;top:0;background:var(--p2);z-index:1}
+table{border-collapse:collapse;width:100%}
+th{font:500 10px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--g);text-align:left;padding:5px 8px;border-bottom:1px solid var(--l);white-space:nowrap}
+td{padding:6px 8px;border-bottom:1px solid #12251f;white-space:nowrap;font-size:12px}tr:last-child td{border-bottom:0}
+.n{text-align:right}td.w{white-space:normal;min-width:200px;color:var(--g)}tr.x{cursor:pointer}tr.x:hover td{background:#4ff0b008}tr.x[aria-expanded=true] td{background:#4ff0b00d}
+.sym{display:inline-flex;align-items:center;gap:7px;font-weight:600}.sym i{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font:700 9px var(--mono);font-style:normal;color:#04130d}
+.dots span{display:inline-block;width:20px;text-align:center}
+.cbar{display:inline-block;width:70px;height:5px;background:var(--l);border-radius:3px;vertical-align:middle;overflow:hidden}.cbar i{display:block;height:100%}
+dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px 14px;margin:6px 0 8px;white-space:normal}dt{color:var(--g);font-size:10px;letter-spacing:.1em;text-transform:uppercase}dd{margin:0;overflow-wrap:anywhere}
+.det td{background:#071310}
+
+/* tarjetas de posiciones */
+.cards{display:flex;flex-direction:column;gap:8px;max-height:330px;overflow:auto}
+.card{border:1px solid var(--l2);border-left:3px solid var(--v);border-radius:8px;padding:9px 11px;background:#0b1a16;display:grid;grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:center}
+.card.neg{border-left-color:var(--r)}.card .pl{font:700 17px var(--mono);text-align:right}.card .ln{grid-column:1/-1;display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--g)}
+.card .ln b{color:var(--t);font-weight:500}
+
+/* órbita */
+.orb{padding:0;overflow:hidden;min-height:470px}.orb .ph{position:absolute;left:14px;right:14px;top:12px;z-index:2}
+canvas{display:block;width:100%;height:100%;position:absolute;inset:0}
+.ov{position:absolute;z-index:2;border:1px solid var(--l2);background:#06120fcc;backdrop-filter:blur(4px);border-radius:9px;padding:9px 12px;font-size:11px}
+.ov.best{right:14px;top:46px;border-color:#f3c04f88;text-align:center;min-width:200px}.ov.best b{font:700 20px var(--sans);display:block;margin:3px 0}
+.ov.sig{left:14px;bottom:14px;max-width:min(430px,70%);border-color:#f3c04f66}.ov:empty{display:none}
+.ov.cnt{left:50%;transform:translateX(-50%);bottom:64px;padding:4px 12px;border-radius:20px;white-space:nowrap}
+.leg{position:absolute;right:14px;bottom:14px;z-index:2;font-size:10px;color:var(--g);display:flex;gap:12px}.leg i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px}
+
+/* gráfico */
+.chart{position:relative;height:250px;display:flex}.chart svg{flex:1;height:100%;overflow:visible;min-width:0}
+.yax{width:70px;display:flex;flex-direction:column;justify-content:space-between;font-size:10px;color:var(--g);text-align:right;padding:6px 0 18px}
+.tag{position:absolute;right:0;transform:translateY(-50%);background:var(--v);color:#04130d;font:700 11px var(--mono);padding:2px 6px;border-radius:4px}
+.xax{display:flex;justify-content:space-between;font-size:10px;color:var(--g);padding-right:70px}
+.legend{font-size:11px;color:var(--g);display:flex;gap:16px}
+
+/* registro y cinta de cierres */
+.trace{max-height:360px;overflow:auto}.trace td{padding:5px 8px}.trace td.w{min-width:150px}
+.ft{max-height:360px;overflow:auto;display:flex;flex-direction:column}
+.fr{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;padding:7px 2px;border-bottom:1px solid #12251f}.fr:last-child{border:0}
+.fr .m{grid-column:1/-1;font-size:10px;color:var(--g);white-space:normal}
+.bars{display:flex;align-items:center;gap:2px;height:120px;position:relative;border-bottom:1px dashed var(--l2);margin:6px 0 10px}
+.bars .z{position:absolute;left:0;right:0;border-top:1px dashed var(--g2)}
+.bars i{flex:1;min-width:3px;border-radius:2px 2px 0 0;position:absolute;bottom:50%}
+.kv{display:grid;grid-template-columns:1fr auto;gap:5px 10px;font-size:12px}.kv span{color:var(--g)}
+.cua{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}.cua h3{margin:0 0 8px;font-size:10px;letter-spacing:.14em;color:var(--g);text-transform:uppercase;font-weight:600}
+.cua .kv b{text-align:right;font-variant-numeric:tabular-nums}.cua .tot{border-top:1px solid var(--l2);padding-top:5px}.cua .nota{font-size:11px;color:var(--g);margin-top:8px;line-height:1.45}
+@media(max-width:1100px){.cua{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){.tr,.live::before{animation:none}}
+</style></head><body><main>
+<header>
+  <div class="logo" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 34 34"><ellipse cx="17" cy="17" rx="15" ry="7" fill="none" stroke="#4ff0b0" stroke-opacity=".5"/><ellipse cx="17" cy="17" rx="10" ry="4.5" fill="none" stroke="#4ff0b0" stroke-opacity=".8"/><circle cx="17" cy="17" r="3.2" fill="#ff7b66"/><circle cx="31" cy="15" r="1.6" fill="#4ff0b0"/></svg></div>
+  <div><div class="eye"><i></i><span id="eyeT">Agentes · liquidez · contrato · puntaje</span></div>
+    <h1>MESA DE AGENTES <span class="sl">//</span> <span class="co">SOLANA DESK</span> <span class="pill pafill">SIMULADO</span></h1>
+    <div class="sub">Sin dinero real · pares nuevos de DexScreener · cada moneda pasa por todos los agentes antes de comprar</div></div>
+  <span class="sp"></span>
+  <div class="hs" id="hs"></div>
+  <div class="clock"><b id="reloj">--:--:--<small>UTC</small></b><div id="est">Conectando…</div></div>
+</header>
+<div class="tape"><span class="pill pr" style="background:#ff7b66;color:#1a0602">● EN VIVO</span><div class="tw"><div class="tr" id="tape"></div></div><span class="acts"><a class="b" href="/datos.csv">CSV</a><button id="pausa">…</button></span></div>
+<div class="av" id="av" role="status"></div>
+
+<div class="desk">
+  <div class="col s4">
+    <section class="pn"><div class="ph"><h2>Billetera</h2><span class="sub">simulada</span><span class="rt live">en vivo</span></div><div id="wal"></div></section>
+    <section class="pn"><div class="ph"><h2>Agentes</h2><span class="sub">qué revisó y qué frenó cada uno</span></div><div class="tb" id="ag"></div></section>
+  </div>
+  <section class="pn orb s8" aria-label="Órbita del radar: cada moneda vigilada en un anillo según cuántos agentes la aprobaron">
+    <div class="ph"><h2>La órbita</h2><span class="sub" id="orbSub">monedas vigiladas por aprobación</span><span class="rt" id="orbRt"></span></div>
+    <canvas id="orb"></canvas>
+    <div class="ov best" id="best"></div><div class="ov sig" id="sig"></div><div class="ov cnt" id="cnt"></div>
+    <div class="leg"><span><i style="background:var(--v)"></i>aprobó</span><span><i style="background:var(--a)"></i>en espera</span><span><i style="background:var(--r)"></i>vetada</span><span><i style="background:#fff"></i>comprada</span></div>
+  </section>
+
+  <section class="pn s6"><div class="ph"><h2>Posiciones abiertas</h2><span class="sub">compras simuladas</span><span class="rt" id="posRt"></span></div><div id="pos"></div></section>
+  <section class="pn s6"><div class="ph"><h2>Evolución del saldo</h2><span class="legend"><span><b class="v">━</b> tu saldo</span><span><b class="g">┅</b> lo mismo en SOL</span></span><span class="rt" id="grRt"></span></div><div id="gr"></div></section>
+
+  <section class="pn s12"><div class="ph"><h2>Radar de monedas</h2><span class="sub">tocá una fila para ver todos sus datos · las que esperan se vuelven a revisar en cada escaneo</span><span class="rt" id="radRt"></span></div><div class="tb" id="rad"></div></section>
+
+  <section class="pn s5"><div class="ph"><h2>Registro de decisiones</h2><span class="sub">cada paso de los agentes</span><span class="rt live">en vivo</span></div><div class="trace" id="ev"></div></section>
+  <section class="pn s4"><div class="ph"><h2>Operaciones cerradas</h2><span class="sub">ya descuentan costos</span></div><div class="ft" id="cer"></div></section>
+  <section class="pn s3"><div class="ph"><h2>Resultados</h2><span class="sub">% por operación</span></div><div id="res"></div></section>
+
+  <section class="pn s12"><div class="ph"><h2>Cuadre de la plata</h2><span class="sub">de dónde sale cada dólar del saldo</span><span class="rt" id="cuaRt"></span></div><div id="cua"></div></section>
+</div></main><script>
+const $=i=>document.getElementById(i),E=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),
+U=(x,d=2)=>(x<0?'-':'')+'$'+Math.abs(x).toLocaleString('es-AR',{minimumFractionDigits:d,maximumFractionDigits:d}),
+S=(x,d=2)=>(x>0?'+':'')+U(x,d),
+P=x=>(x>0?'+':'')+x.toLocaleString('es-AR',{maximumFractionDigits:1})+'%',C=x=>x>.0001?'v':x<-.0001?'r':'',
+H=t=>t?new Date(t*1000).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'—',
+HM=t=>t?new Date(t*1000).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'—',
+pr=x=>'$'+(x<.01?Number(x).toPrecision(4):x.toFixed(4)),ed=m=>m==null?'—':m<60?m+' min':m<2880?Math.floor(m/60)+' h':Math.floor(m/1440)+' d',
+link=(u,t)=>/^https:\/\/dexscreener\.com\//.test(u)?`<a href="${E(u)}" target="_blank" rel="noopener">${E(t)}</a>`:E(t),sn=x=>x?'Sí':'No',
+hash=s=>{let h=2166136261;for(const c of String(s))h=Math.imul(h^c.charCodeAt(0),16777619);return(h>>>0)/4294967296},
+col=s=>`hsl(${Math.round(hash(s)*360)} 70% 62%)`,av=(s,u)=>`<span class="sym"><i style="background:${col(s)}">${E(String(s||'?')[0])}</i>${u?link(u,s):E(s)}</span>`;
+let ab=null,D,antes={};
+function pon(i,h){if(antes[i]!==h){const e=$(i),y=e.scrollTop,x=e.scrollLeft;e.innerHTML=h;e.scrollTop=y;e.scrollLeft=x;antes[i]=h}}
+const tab=(h,f,v)=>f.length?`<table><thead><tr>${h.map(x=>`<th${x[0]=='>'?' class="n"':''}>${x.replace('>','')}</th>`).join('')}</tr></thead><tbody>${f.join('')}</tbody></table>`:`<div class="vac">${v}</div>`;
+const AG=['FINDER','AUDITOR','JUDGE'],ic={ok:'<span class="v" title="Aprobó">✓</span>',espera:'<span class="a" title="En espera">◷</span>',veto:'<span class="r" title="Vetó">✗</span>'},
+TC={COMPRA:'v',PASA:'v',VENTA:'z',VETO:'r',ESPERA:'a',SISTEMA:'g',DESCARTE:'g'};
+const okN=o=>Object.values(o.res||{}).filter(x=>x[0]=='ok').length,estado=o=>{const v=Object.values(o.res||{});return v.some(x=>x[0]=='veto')?'veto':v.some(x=>x[0]=='espera')?'espera':v.length?'ok':'nuevo'};
+
+/* gráfico de saldo */
+function graf(q){if(q.length<2)return'<div class="vac">El gráfico aparece después de los primeros escaneos.</div>';
+const s0=(q.find(x=>x[2])||[])[2],A=q.map(x=>[x[0],x[1]]),B=s0?q.filter(x=>x[2]).map(x=>[x[0],D.capital*x[2]/s0]):[],
+t0=q[0][0],t1=q.at(-1)[0]||t0+1,ys=[...A,...B].map(x=>x[1]);let a=Math.min(...ys),b=Math.max(...ys),m=Math.max((b-a)*.15,.1);a-=m;b+=m;
+const W=1000,Hh=230,X=t=>(t-t0)/(t1-t0||1)*W,Y=v=>Hh-(v-a)/(b-a)*Hh,pts=z=>z.map(p=>X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1)).join(' ');
+const last=A.at(-1)[1],up=last>=D.capital,c=up?'var(--v)':'var(--r)',yl=[0,1,2,3,4].map(i=>U(b-(b-a)*i/4));
+const grid=[1,2,3].map(i=>`<line x1="0" x2="${W}" y1="${Hh*i/4}" y2="${Hh*i/4}" stroke="#17302a" stroke-dasharray="3 5" vector-effect="non-scaling-stroke"/>`).join('');
+const base=`<line x1="0" x2="${W}" y1="${Y(D.capital)}" y2="${Y(D.capital)}" stroke="#6d8880" stroke-opacity=".5" stroke-dasharray="2 4" vector-effect="non-scaling-stroke"/>`;
+return`<div class="chart"><svg viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" role="img" aria-label="Saldo simulado comparado con SOL"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${up?'#4ff0b0':'#ff7b66'}" stop-opacity=".28"/><stop offset="1" stop-color="${up?'#4ff0b0':'#ff7b66'}" stop-opacity="0"/></linearGradient></defs>${grid}${base}
+<polygon fill="url(#ga)" points="0,${Hh} ${pts(A)} ${W},${Hh}"/>${B.length?`<polyline fill="none" stroke="#6d8880" stroke-width="1.5" stroke-dasharray="5 5" vector-effect="non-scaling-stroke" points="${pts(B)}"/>`:''}
+<polyline fill="none" stroke="${c}" stroke-width="2.2" vector-effect="non-scaling-stroke" style="filter:drop-shadow(0 0 6px ${up?'#4ff0b0':'#ff7b66'})" points="${pts(A)}"/></svg>
+<div class="yax">${yl.map(x=>`<span>${x}</span>`).join('')}</div><span class="tag" style="top:${(Y(last)/Hh*(250-24)+6).toFixed(0)}px;${up?'':'background:var(--r)'}">${U(last)}</span></div>
+<div class="xax"><span>${H(t0)}</span><span>${H(t1)}</span></div>`}
+
+/* órbita animada */
+const cv=$('orb'),cx=cv.getContext('2d'),quieto=matchMedia('(prefers-reduced-motion: reduce)').matches;let ORB=[],POLV=[];
+for(let i=0;i<1100;i++){const r=Math.pow(Math.random(),.8);POLV.push({r:.12+r*.98,a:Math.random()*6.283,s:(.0006+Math.random()*.0012)*(1.25-r),al:.08+Math.random()*.35,z:Math.random()<.8?1:1.6})}
+function dibuja(t){const w=cv.clientWidth,h=cv.clientHeight,dp=devicePixelRatio||1;if(cv.width!=w*dp||cv.height!=h*dp){cv.width=w*dp;cv.height=h*dp}
+cx.setTransform(dp,0,0,dp,0,0);cx.clearRect(0,0,w,h);const ox=w/2,oy=h*.52,R=Math.min(w*.46,h*.95),k=.42,T=quieto?0:t;
+const ring=[.2,.4,.6,.8,.98];
+cx.lineWidth=1;ring.forEach((r,i)=>{cx.strokeStyle=`rgba(79,240,176,${i==4?.07:.12})`;cx.beginPath();cx.ellipse(ox,oy,R*r,R*r*k,0,0,6.283);cx.stroke()});
+for(const p of POLV){const a=p.a+T*p.s;cx.fillStyle=`rgba(120,240,200,${p.al})`;cx.fillRect(ox+Math.cos(a)*R*p.r,oy+Math.sin(a)*R*p.r*k,p.z,p.z)}
+const g=cx.createRadialGradient(ox,oy,0,ox,oy,R*.17);g.addColorStop(0,'rgba(255,123,102,.55)');g.addColorStop(.45,'rgba(255,123,102,.12)');g.addColorStop(1,'rgba(255,123,102,0)');cx.fillStyle=g;cx.beginPath();cx.ellipse(ox,oy,R*.17,R*.17,0,0,6.283);cx.fill();
+cx.fillStyle='#ff7b66';cx.beginPath();cx.arc(ox,oy,7,0,6.283);cx.fill();cx.strokeStyle='rgba(255,123,102,.45)';cx.beginPath();cx.arc(ox,oy,14+Math.sin(T/500)*2,0,6.283);cx.stroke();
+const pts=ORB.map(o=>{const a=o.a+T*o.s;return{...o,x:ox+Math.cos(a)*R*o.r,y:oy+Math.sin(a)*R*o.r*k,d:Math.sin(a)}}).sort((p,q)=>p.d-q.d);
+cx.font='600 10px '+getComputedStyle(document.body).getPropertyValue('--mono');
+for(const p of pts){const sz=p.pos?5.5:3+Math.min(3,p.k);cx.shadowColor=p.c;cx.shadowBlur=p.pos?16:8;cx.fillStyle=p.c;cx.globalAlpha=p.est=='veto'?.55:1;cx.beginPath();cx.arc(p.x,p.y,sz,0,6.283);cx.fill();cx.shadowBlur=0;
+if(p.lab){cx.fillStyle=p.pos?'#ffffff':'#bfe9da';cx.fillText(p.lab,p.x+8,p.y-6)}cx.globalAlpha=1}
+if(!quieto)requestAnimationFrame(dibuja)}
+function orbita(d){const L=[];d.radar.filter(o=>o.m).forEach(o=>{const e=estado(o),n=okN(o),comp=d.pos.some(p=>p.mint==o.mint);if(comp)return;
+const r=e=='veto'?.98:[.8,.6,.4,.2][Math.min(3,n)];L.push({a:hash(o.mint)*6.283,s:.00004+.00012*(1-r),r:r+(hash(o.mint+'r')-.5)*.07,k:n,est:e,c:e=='veto'?'#ff7b66':e=='espera'?'#f3c04f':'#4ff0b0',lab:n>=2&&e!='veto'?o.m.simbolo:''})});
+d.pos.forEach(p=>L.push({a:hash(p.mint)*6.283,s:.00025,r:.1,k:3,pos:1,est:'ok',c:'#ffffff',lab:p.sim}));ORB=L;if(quieto)dibuja(0)}
+addEventListener('resize',()=>quieto&&dibuja(0));
+
+function pinta(){const d=D,g=d.total-d.capital,pg=100*g/d.capital,sp=d.sol&&d.sol0?(d.sol/d.sol0-1)*100:null,inv=d.pos.reduce((s,p)=>s+p.usd,0),
+wr=d.n?100*d.gan/d.n:null,AGN=d.agentes.map(a=>a.n);
+$('est').textContent=d.scan?'ÚLTIMO ESCANEO HACE '+Math.max(0,Math.round(d.ahora-d.scan))+' S':'HACIENDO EL PRIMER ESCANEO…';$('pausa').textContent=d.pausa?'▶ Reanudar compras':'❚❚ Pausar compras';
+$('eyeT').textContent=`${AGN.length} agentes · ${d.radar.length} monedas vigiladas · ${d.pos.length} abiertas`;
+pon('av',E([d.freno,d.error].filter(Boolean).join(' · ')));
+pon('hs',[['Saldo',U(d.total),''],['Resultado',P(pg),C(g)],['Frente a SOL',sp==null?'—':P(pg-sp),sp==null?'':C(pg-sp)],['Ganadoras',wr==null?'—':wr.toFixed(0)+'%','']].map(x=>`<div><small>${x[0]}</small><b class="${x[2]}">${x[1]}</b></div>`).join(''));
+/* cinta */
+const tk=d.ev.filter(x=>x[1]!='SISTEMA').slice(0,18).map(x=>`<span><b class="${TC[x[1]]||''}">${E(x[1])} ${E(x[2])}</b>${E(x[3])} · ${E(String(x[4]).slice(0,60))}</span>`).join('');
+pon('tape',tk?tk+tk:'<span>Esperando la primera decisión de los agentes…</span>');$('tape').style.setProperty('--dur',Math.max(30,d.ev.slice(0,18).length*6)+'s');
+/* billetera */
+const mult=d.total/d.capital;
+pon('wal',`<div class="lab"><span>Saldo total</span><span>resultado ${P(pg)}</span></div><div class="big ${C(g)}">${U(d.total)}</div>
+<div class="today"><span class="g">INICIO</span><b>${U(d.capital)}</b><span class="g">→</span><b class="${C(g)}">${U(d.total)}</b><span class="sp"></span><span class="pill ${g>=0?'pafill':'pr'}">${mult.toFixed(2)}x</span></div>
+<div class="tri"><div><span class="lab">Operaciones</span><b>${d.n}</b></div><div><span class="lab">Ganadoras</span><b class="${wr==null?'':wr>=50?'v':'r'}">${wr==null?'—':wr.toFixed(1)+'%'}</b></div><div><span class="lab">G / P</span><b>${d.gan} / ${d.n-d.gan}</b></div></div>
+<div class="bar" title="Dinero invertido en posiciones abiertas"><i style="width:${Math.min(100,100*inv/Math.max(d.total,.01)).toFixed(1)}%"></i></div>
+<div class="mini"><span>en uso ${U(inv)} · disponible ${U(d.caja)}</span><span>${sp==null?'SOL sin datos':'SOL '+P(sp)}</span></div>
+${d.n&&d.n<50?'<div class="mini" style="margin-top:8px"><span class="a">Con menos de 50 operaciones el resultado no es concluyente</span></div>':''}`);
+/* agentes */
+pon('ag',tab(['#','Agente','>Revisó','>Frenó','Último'],d.agentes.map((a,i)=>`<tr title="${E(a.d)}"><td class="g">${i+1}</td><td><b class="v">${E(a.n)}</b></td><td class="n">${a.rev}</td><td class="n ${a.fren?'a':'g'}">${a.fren}</td><td><span class="g" style="display:inline-block;max-width:190px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom">${E(a.ult)}</span></td></tr>`),'Sin agentes'));
+/* órbita */
+orbita(d);const cs=d.cerradas.filter(x=>x.ganancia>0).sort((a,b)=>b.ganancia-a.ganancia)[0];
+pon('best',cs?`<div class="eye" style="color:var(--a)">Mejor operación</div><b><span>${E(cs.sim)}</span> <span class="v">${S(cs.ganancia)}</span></b><div class="g">${P(cs.pct)} · ${H(cs.cerrada)}</div>`:'');
+const sg=d.ev.find(x=>['COMPRA','VETO','ESPERA','PASA','VENTA'].includes(x[1]));
+pon('sig',sg?`<b class="${TC[sg[1]]}">SEÑAL · ${E(sg[2])} · ${E(sg[1])}</b> <span class="g">${E(sg[3])} · ${HM(sg[0])}</span><div style="margin-top:3px">${E(sg[4])}</div>`:'');
+const vig=d.radar.filter(o=>o.m&&!o.fin).length;pon('cnt',`<span class="v">${vig}</span> en revisión · <span class="r">${d.descartadas??0}</span> descartadas · <b>${d.pos.length}</b> compradas`);
+pon('orbRt',d.pausa?'<span class="a">COMPRAS PAUSADAS</span>':'adentro = más agentes de acuerdo');
+/* posiciones */
+pon('posRt',`${d.pos.length} abiertas · ${U(inv)} invertido`);
+pon('pos',d.pos.length?`<div class="cards">${d.pos.map(p=>{const pc=(p.precio/p.entrada-1)*100;return`<div class="card ${p.gan<0?'neg':''}"><span class="pill ${p.cerrar?'pa':'pv'}">${p.cerrar?'Cerrando':'Abierta'}</span><span>${av(p.sim,p.url)} <span class="g">${pr(p.entrada)} → ${pr(p.precio)}</span> <b class="${C(pc)}">${P(pc)}</b></span><span class="pl ${C(p.gan)}">${S(p.gan)}</span>
+<div class="ln"><span>vale <b>${U(p.valor)}</b></span><span>invertido <b>${U(p.usd)}</b></span><span>liquidez <b>${U(p.liq,0)}</b></span><span>desde <b>${H(p.t)}</b></span><span style="flex:1;min-width:150px">${E(String(p.riesgo).replace('Riesgo principal: ',''))}</span><button data-c="${E(p.mint)}">${p.cerrar?'Cerrando…':'Cerrar'}</button></div></div>`}).join('')}</div>`:'<div class="vac">Todavía no compró. Es normal: los agentes rechazan casi todo.</div>');
+/* saldo */
+pon('gr',graf(d.eq));pon('grRt',`<span class="${C(g)}">${S(g)}</span>`);
+/* radar */
+const rr=d.radar.filter(o=>o.m).sort((a,b)=>a.fin-b.fin||okN(b)-okN(a)||b.m.liq-a.m.liq),ST={ok:['pv','Aprobada'],espera:['pa','Espera'],veto:['pr','Vetada'],nuevo:['pg','Nueva']};
+pon('radRt',`<span class="v">aprobadas ${rr.filter(o=>estado(o)=='ok').length}</span> · <span class="a">espera ${rr.filter(o=>estado(o)=='espera').length}</span> · <span class="r">descartadas ${d.descartadas??0}</span>`);
+pon('rad',tab(['Moneda','>Edad','>Precio','>Liquidez','>Ops. 1 h',...AG.map(a=>a.slice(0,5)),'Estado','Acuerdo','Motivo'],rr.map(o=>{const u=Object.values(o.res).at(-1),e=estado(o),n=okN(o);
+return`<tr class="x" tabindex="0" data-m="${E(o.mint)}" aria-expanded="${ab==o.mint}"><td>${av(o.m.simbolo)}</td><td class="n">${ed(o.m.edad)}</td><td class="n">${pr(o.m.precio)}</td><td class="n">${U(o.m.liq,0)}</td><td class="n">${o.m.compras+o.m.ventas}</td>${AG.map(a=>`<td class="dots">${o.res[a]?ic[o.res[a][0]]:'<span class="g">·</span>'}</td>`).join('')}<td><span class="pill ${ST[e][0]}">${ST[e][1]}</span></td><td><span class="cbar"><i style="width:${100*n/AG.length}%;background:${e=='veto'?'var(--r)':e=='espera'?'var(--a)':'var(--v)'}"></i></span> <span class="g">${n}/${AG.length}</span></td><td class="w">${E(u?u[1]:'')}</td></tr>${ab==o.mint?det(o):''}`}),'Buscando monedas…'));
+/* registro */
+pon('ev',tab(['Hora','Decisión','Moneda','Agente','Detalle'],d.ev.map(x=>`<tr><td class="g">${HM(x[0])}</td><td><b class="${TC[x[1]]||''}">${E(x[1]).toLowerCase()}</b></td><td>${E(x[2])}</td><td class="g">${E(x[3])}</td><td class="w" style="color:var(--t)">${E(x[4])}</td></tr>`),'Sin decisiones todavía.'));
+/* cerradas */
+pon('cer',d.cerradas.length?d.cerradas.map(x=>`<div class="fr"><span>${av(x.sim,x.url)}</span><span><span class="pill ${x.ganancia>0?'pv':'pr'}">${x.ganancia>0?'Ganó':'Perdió'}</span> <span class="${C(x.ganancia)}">${P(x.pct)}</span></span><b class="${C(x.ganancia)}">${S(x.ganancia)}</b>
+<div class="m">${H(x.abierta)} → ${H(x.cerrada)} · invertido ${U(x.usd)} · cobrado ${U(x.cobrado)} · ${E(x.motivo)}</div></div>`).join(''):'<div class="vac">Todavía no hay operaciones cerradas.</div>');
+/* resultados */
+const q=d.cerradas.slice(0,40).reverse(),mx=Math.max(10,...q.map(x=>Math.abs(x.pct)));
+const sum=d.cerradas.reduce((s,x)=>s+x.ganancia,0),pe=d.cerradas.slice().sort((a,b)=>a.ganancia-b.ganancia)[0];
+pon('res',q.length?`<div class="bars"><span class="z" style="top:50%"></span>${q.map((x,i)=>`<i title="${E(x.sim)} ${P(x.pct)}" style="left:${(i/q.length*100).toFixed(2)}%;width:calc(${(100/q.length).toFixed(2)}% - 2px);height:${(Math.abs(x.pct)/mx*50).toFixed(1)}%;${x.pct<0?'transform:scaleY(-1);transform-origin:bottom;':''}background:${x.pct>=0?'var(--v)':'var(--r)'};opacity:.85"></i>`).join('')}</div>
+<div class="kv"><span>Total cerradas</span><b class="${C(sum)}">${S(sum)}</b><span>Mejor</span><b class="v">${cs?E(cs.sim)+' '+S(cs.ganancia):'—'}</b><span>Peor</span><b class="r">${pe&&pe.ganancia<0?E(pe.sim)+' '+S(pe.ganancia):'—'}</b><span>Promedio</span><b class="${C(sum)}">${S(sum/d.cerradas.length)}</b><span>Costos supuestos</span><b class="g">${(d.fees.com*100).toFixed(0)}% + ${U(d.fees.red)}</b></div>`:'<div class="vac">Las barras aparecen cuando se cierre la primera operación.</div>');
+cuadre(d.cuadre);}
+
+function cuadre(k){if(!k)return;const c=k.costos,ct=c.com+c.red+c.imp,res=k.ganadas+k.perdidas+k.estafas+k.no_realizado,
+f=(l,v,cl='',t='')=>`<span${t?` title="${E(t)}"`:''}>${l}</span><b class="${cl}">${v}</b>`,tt=(l,v,cl)=>`<span class="tot">${l}</span><b class="tot ${cl}">${v}</b>`;
+pon('cuaRt',Math.abs(k.caja_dif)<.01?'<span class="v">✓ cuadra al centavo</span>':`<span class="r">no cuadra: diferencia ${S(k.caja_dif)}</span>`);
+pon('cua',`<div class="cua">
+<div><h3>1 · Movimientos de caja</h3><div class="kv">${f('Capital inicial',U(k.capital))}${f('− Pagado en compras',U(-k.invertido),'r')}${f('+ Cobrado en ventas',U(k.cobrado),'v')}${tt('= Caja disponible',U(k.caja))}${f('+ Posiciones abiertas (si se vendieran ahora)',U(k.abiertas),'','Lo que se cobraría vendiendo hoy, ya con comisión, red y deslizamiento')}${tt('= Saldo',U(k.saldo),C(k.saldo-k.capital))}</div>
+${k.sin_ops?`<div class="nota"><span class="a">${k.sin_ops} posición${k.sin_ops>1?'es':''} sin compras ni ventas en 1 h:</span> cuenta $0 hasta que vuelva a operarse.</div>`:''}</div>
+<div><h3>2 · Resultado por tipo</h3><div class="kv">${f('Ganancias cerradas',S(k.ganadas),C(k.ganadas))}${f('Pérdidas por stop o salida normal',S(k.perdidas),C(k.perdidas))}${f(`Pérdidas por estafa o retiro de liquidez (${k.n_estafas})`,S(k.estafas),C(k.estafas))}${f('Abiertas, todavía sin cerrar',S(k.no_realizado),C(k.no_realizado),'Lo cobrado en ventas parciales más lo que valen hoy, menos lo invertido')}${tt('= Resultado total',S(res),C(res))}</div></div>
+<div><h3>3 · Costos pagados</h3><div class="kv">${f('Comisiones (1% por lado)',U(c.com))}${f('Red (fijo por orden)',U(c.red))}${f('Deslizamiento (precio peor por liquidez)',U(c.imp))}${tt('Total de costos',U(ct),'a')}${f('Órdenes fallidas','0','g','En simulado toda orden se completa; en real hay que contarlas aparte')}</div>
+<div class="nota">Los costos ya están restados del resultado: se muestran para ver cuánto se llevaron. Exactos desde ${H(k.costos_desde)}; antes, comisión y red estimadas y deslizamiento no registrado.</div></div></div>`)}
+
+function det(o){const m=o.m,c=o.c,d=[['Nombre',E(m.nombre)],['Contrato',E(o.mint)],['Mercado',E(m.dex)],['Valor total',U(m.fdv,0)],['Cambio 5 min',P(m.c5)],['Cambio 1 hora',P(m.c1h)],['Compras / ventas 1 h',m.compras+' / '+m.ventas],['Volumen 1 h',U(m.vol,0)]];
+if(c)d.push(['Riesgo RugCheck',c.riesgo??'—'],['Liquidez bloqueada',c.lp==null?'—':c.lp.toFixed(0)+'%'],['10 mayores',c.top10+'%'],['Creador',(c.dev??'—')+'%'],['Billeteras vinculadas',c.insiders+'%'],['Dueños',c.holders??'—'],['Puede emitir más',sn(c.emitir)],['Puede congelar',sn(c.congelar)]);else d.push(['Contrato','Se revisa cuando pasa los primeros filtros']);
+return`<tr class="det"><td colspan="${9+AG.length}"><dl>${d.map(x=>`<div><dt>${x[0]}</dt><dd>${x[1]}</dd></div>`).join('')}${Object.keys(o.res).map(a=>`<div><dt>${E(a)}</dt><dd>${E(o.res[a][1])}</dd></div>`).join('')}</dl>${link(m.url,'Ver en DexScreener ↗')}</td></tr>`}
+
+setInterval(()=>{$('reloj').innerHTML=new Date().toISOString().slice(11,19)+'<small>UTC</small>'},1000);
+async function trae(){try{D=await(await fetch('/api')).json();pinta()}catch(e){pon('av','El simulador no responde. ¿Cerraste la ventana negra? Volvé a abrirlo con INICIAR.')}}
+const acc=async o=>{await fetch('/accion',{method:'POST',headers:{'X-Panel':'1'},body:JSON.stringify(o)});trae()};
+const abre=e=>{const r=e.target.closest('tr[data-m]');if(r&&!e.target.closest('a')){ab=ab==r.dataset.m?null:r.dataset.m;pinta()}};
+document.onclick=e=>{const b=e.target.closest('[data-c]');if(b)acc({a:'cerrar',mint:b.dataset.c});else if(e.target.closest('#pausa'))acc({a:'pausa'});else abre(e)};
+document.onkeydown=e=>{if(e.key=='Enter')abre(e)};
+if(!quieto)requestAnimationFrame(dibuja);trae();setInterval(trae,5000);
+</script></body></html>
