@@ -1,0 +1,10 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+__pycache__/
+.playwright-mcp/
+simulador.db-journal
+simulador.db-wal
+simulador.db-shm
+simulador.log

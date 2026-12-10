@@ -1,0 +1,27 @@
+{
+  "name": "mesa-de-agentes",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Mesa de agentes para memecoins. SOLO SIMULADO: no pide claves, no usa billetera, no envía órdenes.",
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 8777",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 8777",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "server-only": "^0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2"
+  }
+}
