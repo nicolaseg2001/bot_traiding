@@ -6,6 +6,7 @@ Simulador de trading de memecoins (Solana y redes tipo Ethereum). **Solo simulad
 - **Datos:** Postgres en **Supabase**.
 - **Motor:** corre por "vueltas". Supabase (`pg_cron` + `pg_net`) llama a `/api/tick` cada 20 s; cada vuelta carga el estado, escanea, vigila las posiciones abiertas y guarda.
 - **Panel:** protegido con contraseña (`PANEL_CLAVE`).
+- **Mi cuenta fomo** (opcional): el panel puede mostrar tu cuenta real de fomo.family en **solo lectura** (tenencias, posiciones y resultado) a través de [fomoapi.io](https://fomoapi.io). No usa tu contraseña ni tu billetera y no compra ni vende.
 
 ## Puesta en marcha (una sola vez)
 
@@ -14,6 +15,8 @@ Simulador de trading de memecoins (Solana y redes tipo Ethereum). **Solo simulad
 3. **Historial anterior** (opcional): `npm run migrar` copia `simulador.db` a Supabase.
 4. **Vercel:** *Add New → Project →* importar el repo de GitHub. En *Environment Variables* cargar las mismas tres variables. Deploy.
 5. **Encender el motor:** `npm run cron -- https://TU-PROYECTO.vercel.app`
+
+6. **Cuenta fomo** (opcional): sacar la clave gratis en fomoapi.io/dashboard y cargar en Vercel `FOMOAPI_KEY` y `FOMO_USUARIO` (sin @). Las tenencias se leen cada 60 min y las operaciones cada 240 min (`FOMO_*` en `lib/config.ts`), para no pasarse de los 250.000 créditos gratis por mes.
 
 Desde ahí, cada `git push` a `main` se publica solo.
 
@@ -35,10 +38,12 @@ Ojo: `.env.local` apunta a la misma base que producción. El motor de tu PC y el
 | `lib/agentes.ts` | Reglas de cada agente (FINDER, AUDITOR, JUDGE) y cálculo de ventas |
 | `lib/motor.ts` | Motor: escaneo, guardia, compras, ventas, cuadre; `vuelta()` y `pedir()` |
 | `lib/api.ts` | Datos públicos (DexScreener, GeckoTerminal, RugCheck, GoPlus, CoinGecko) |
+| `lib/fomo.ts` | Lectura de la cuenta real de fomo (fomoapi.io), guardada en kv `fomo` |
 | `lib/db.ts` | Conexión a Supabase, tablas y turno del motor |
 | `lib/auth.ts` | Contraseña del panel y secreto del cron |
 | `app/api/tick` | Una vuelta del motor (solo con `CRON_SECRET`) |
 | `app/api`, `app/accion`, `app/datos.csv` | Estado para el panel, pausar/cerrar, exportar CSV |
+| `app/fomo` | Botón "Actualizar ahora" de la cuenta fomo |
 | `components/` | Panel en React |
 | `supabase/esquema.sql` | Tablas (el motor las crea solo) |
 | `scripts/` | `migrar`, `cron`, `motor` |

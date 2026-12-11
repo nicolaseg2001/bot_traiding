@@ -40,6 +40,15 @@ export const ZONA = process.env.ZONA_HORARIA || "America/Argentina/Buenos_Aires"
 /** Cada cuánto Supabase despierta al motor (pg_cron). Una vuelta = escaneo + guardia de posiciones. */
 export const VUELTA_S = 20;
 
+/** Cuenta real de fomo, solo lectura, a través de fomoapi.io (variables FOMOAPI_KEY y FOMO_USUARIO).
+ *  La clave gratis trae 250.000 créditos por mes y cada lectura cuesta 250 (unas 1.000 lecturas).
+ *  Con 60 y 240 minutos se gastan unos 225.000 por mes y sobra para actualizar a mano. */
+export const FOMO_TENENCIAS_MIN = 60; // cada cuánto se leen las tenencias
+export const FOMO_POSICIONES_MIN = 240; // cada cuánto se leen las operaciones
+export const FOMO_MANUAL_MIN = 10; // espera mínima entre lecturas pedidas con el botón del panel
+export const FOMO_REINTENTO_MIN = 15; // después de un error, cuánto esperar antes de volver a probar
+export const FOMO_REINTENTO_CORTO_MIN = 3; // si fomo no contestó a tiempo (503): esos reintentos no gastan créditos
+
 /** Redes: id en DexScreener -> [id en GeckoTerminal, id de cadena en GoPlus, costo supuesto por orden en dólares].
  *  Solana se audita con RugCheck; las demás con GoPlus. Una red que no está acá no se opera: no se puede auditar. */
 export const REDES: Record<string, [string, string | null, number]> = {

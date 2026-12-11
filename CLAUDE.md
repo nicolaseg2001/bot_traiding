@@ -1,6 +1,6 @@
 # Notas para trabajar en este proyecto
 
-- Todo el texto visible y los comentarios van en español rioplatense. El simulador es **solo simulado**: nunca agregar claves de billetera, firmas ni órdenes reales.
+- Todo el texto visible y los comentarios van en español rioplatense. El simulador es **solo simulado**: nunca agregar claves de billetera, firmas ni órdenes reales. La cuenta de fomo (`lib/fomo.ts`) es solo lectura vía fomoapi.io y tiene que seguir así.
 - Ajustes del motor: solo en `lib/config.ts`.
 - El motor no tiene procesos de fondo: `vuelta()` en `lib/motor.ts` carga el estado de Supabase, trabaja y guarda con `persistir()`. Todo lo que tenga que sobrevivir entre vueltas va en `EstadoMotor` (kv 's') o en `Runtime` (kv 'rt'). Nada de variables en memoria ni `setInterval` en el servidor.
 - Los eventos (`ev()`) y los puntos del gráfico se acumulan en memoria y se escriben juntos en `persistir()`. `guardar()` quedó vacío a propósito (herencia del Python).

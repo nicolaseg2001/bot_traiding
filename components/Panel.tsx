@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Foto } from "@/lib/tipos";
 import Cuadre from "./Cuadre";
+import CuentaFomo, { CabeceraFomo } from "./CuentaFomo";
 import { C, H, HM, P, S, Sym, TC, Tabla, U, pr } from "./formato";
 import Grafico from "./Grafico";
 import Orbita from "./Orbita";
@@ -35,6 +36,16 @@ function Logo() {
 export default function Panel() {
   const [D, setD] = useState<Foto | null>(null);
   const [caido, setCaido] = useState(false);
+  // Qué se mira: la simulación de $100 o la cuenta real de fomo (solo lectura). Se recuerda en este navegador.
+  const [vista, setVista] = useState<"sim" | "fomo">("sim");
+  useEffect(() => {
+    if (localStorage.getItem("vista") === "fomo") setVista("fomo");
+  }, []);
+  const elegir = (v: "sim" | "fomo") => {
+    setVista(v);
+    localStorage.setItem("vista", v);
+  };
+  const real = vista === "fomo";
 
   const trae = useCallback(async () => {
     try {
@@ -61,7 +72,7 @@ export default function Panel() {
 
   const aviso = caido
     ? "El panel no puede leer el estado del simulador. Revisá la conexión o la base de datos en Supabase."
-    : D ? [D.freno, D.error].filter(Boolean).join(" · ") : "";
+    : D ? [real ? "" : D.freno, D.error].filter(Boolean).join(" · ") : "";
 
   return (
     <main>
@@ -69,11 +80,11 @@ export default function Panel() {
         <Logo />
         <div>
           <div className="eye"><i></i><span>{D ? `${D.agentes.length} agentes · ${D.radar.length} monedas vigiladas · ${D.pos.length} abiertas` : "Agentes · liquidez · contrato · puntaje"}</span></div>
-          <h1>MESA DE AGENTES <span className="sl">//</span> <span className="co">SOLANA DESK</span> <span className="pill pafill">SIMULADO</span></h1>
-          <div className="sub">Sin dinero real · pares nuevos de DexScreener · cada moneda pasa por todos los agentes antes de comprar</div>
+          <h1>MESA DE AGENTES <span className="sl">//</span> <span className="co">SOLANA DESK</span> {real ? <span className="pill pr">CUENTA REAL · SOLO LECTURA</span> : <span className="pill pafill">SIMULADO</span>}</h1>
+          <div className="sub">{real ? "Tu cuenta de fomo leída con fomoapi.io · el panel no compra ni vende con tu plata" : "Sin dinero real · pares nuevos de DexScreener · cada moneda pasa por todos los agentes antes de comprar"}</div>
         </div>
         <span className="sp"></span>
-        {D && <Cabecera d={D} />}
+        {D && (real ? D.fomo && <CabeceraFomo f={D.fomo} /> : <Cabecera d={D} />)}
         <div className="clock">
           <Reloj />
           <div>{!D ? "Conectando…" : D.scan && D.ahora - D.scan > 120 ? "EL MOTOR NO CORRE HACE " + Math.round((D.ahora - D.scan) / 60) + " MIN" : D.scan ? `ÚLTIMO ESCANEO HACE ${Math.max(0, Math.round(D.ahora - D.scan))} S` : "HACIENDO EL PRIMER ESCANEO…"}</div>
@@ -83,12 +94,16 @@ export default function Panel() {
         <span className="pill pr" style={{ background: "#ff7b66", color: "#1a0602" }}>● EN VIVO</span>
         <div className="tw">{D ? <Cinta d={D} /> : <div className="tr"><span>Conectando…</span></div>}</div>
         <span className="acts">
+          <span className="vistas" role="group" aria-label="Qué cuenta mirar">
+            <button className={real ? "" : "on"} aria-pressed={!real} onClick={() => elegir("sim")}>Simulación {D ? "$" + D.capital : ""}</button>
+            <button className={real ? "on" : ""} aria-pressed={real} onClick={() => elegir("fomo")}>Mi cuenta fomo</button>
+          </span>
           <a className="b" href="/datos.csv">CSV</a>
-          <button onClick={() => acc({ a: "pausa" })}>{!D ? "…" : D.pausa ? "▶ Reanudar compras" : "❚❚ Pausar compras"}</button>
+          {!real && <button onClick={() => acc({ a: "pausa" })}>{!D ? "…" : D.pausa ? "▶ Reanudar compras" : "❚❚ Pausar compras"}</button>}
         </span>
       </div>
       <div className="av" role="status">{aviso}</div>
-      {D && <Escritorio d={D} cerrar={(mint) => acc({ a: "cerrar", mint })} />}
+      {D && (real ? <CuentaFomo d={D} recargar={trae} /> : <Escritorio d={D} cerrar={(mint) => acc({ a: "cerrar", mint })} />)}
     </main>
   );
 }

@@ -65,4 +65,24 @@ export interface Foto {
   cerradas: Cerrada[]; n: number; descartadas: number; gan: number; fees: { com: number; red: number };
   radar: { mint: string; res: Record<string, Resultado>; m: Mercado | null; c: Cadena | null; fin: boolean; t: number }[];
   ev: Evento[];
+  fomo?: VistaFomo;
 }
+
+/** Una moneda que hay en la cuenta real de fomo. */
+export interface TenenciaFomo { sim: string; dir: string; red: string; cant: number | null; precio: number | null; valor: number | null; var24: number | null }
+/** Una posición de la cuenta real (abierta o cerrada), como la informa fomo. */
+export interface PosicionFomo {
+  id: string; sim: string; dir: string; abierta: boolean; cant: number | null;
+  entrada: number | null; salida: number | null; precio: number | null; costo: number | null;
+  realizada: number | null; noRealizada: number | null; desde: number | null; hasta: number | null;
+}
+/** Lo último que se leyó de fomo (kv 'fomo'). Los tiempos van en segundos. */
+export interface CuentaFomo {
+  usuario: string;
+  tenencias: TenenciaFomo[]; total: number | null; porRed: Record<string, number>; completo: boolean | null;
+  posiciones: PosicionFomo[];
+  tT: number; tP: number; intento: number; error: string; creditos: number | null;
+  /** El último error fue un corte momentáneo de fomo: se reintenta antes. */
+  corto?: boolean;
+}
+export type VistaFomo = { configurado: false; falta: string[] } | ({ configurado: true; manualMin: number } & CuentaFomo);
