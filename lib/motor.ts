@@ -6,7 +6,7 @@ import { Api } from "./api";
 import { desgloseVenta, ESTAFA, FUN, prefiltro, ventaNeta } from "./agentes";
 import {
   AGENTES, ATH_POR_ESCANEO, CAPITAL, COMISION, COSTO_RED, costoRed, EDAD_MAX, ESPERA_MAX, FRENO_DIA, FRENO_FACTOR,
-  FRENO_MIEDO, FRENO_SOL_24H, HORARIO_CERRADO, LIQ_CAIDA, MAX_ABIERTAS, MAX_ENTRADAS_HORA, MAX_RADAR, MERCADO_S,
+  FRENO_MIEDO, FRENO_SOL_24H, SIN_COMPRAS_MIEDO, HORARIO_CERRADO, LIQ_CAIDA, MAX_ABIERTAS, MAX_ENTRADAS_HORA, MAX_RADAR, MERCADO_S,
   normalizar, POSICION_PCT, PREFILTRO_REVISAR, RED_CARA, STOP, TOMA_1, TOMA_2, TRAIL, VUELTA_S, ZONA,
 } from "./config";
 import { esquema, soltarTurno, sql, tomarTurno } from "./db";
@@ -166,6 +166,9 @@ export class Motor {
       this.S.dia0 = t;
     }
     if (t <= this.S.dia0 * (1 - FRENO_DIA)) return `Freno del día: perdió más de ${pct0(FRENO_DIA)} hoy`;
+    const x = this.ctx; // mismo criterio que mercadoMalo(): un dato de más de 1 h no se usa
+    if (x && ahora() - x.t < 3600 && x.miedo < SIN_COMPRAS_MIEDO)
+      return `Miedo extremo (${x.miedo}/100, mínimo ${SIN_COMPRAS_MIEDO}): no compra hasta que el mercado mejore`;
     if (HORARIO_CERRADO[0] <= h && h < HORARIO_CERRADO[1])
       return `Fuera de horario: no compra entre las ${HORARIO_CERRADO[0]}:00 y las ${HORARIO_CERRADO[1]}:00`;
     return this.S.pausa ? "Pausado por vos" : "";
@@ -183,7 +186,7 @@ export class Motor {
 
   aviso() {
     const f = this.freno();
-    let m = this.mercadoMalo();
+    let m = f ? "" : this.mercadoMalo(); // si no compra, no tiene sentido avisar a qué tamaño compraría
     if (m) m += `: compra a ${pct0(FRENO_FACTOR)} del tamaño (${pct0(POSICION_PCT * FRENO_FACTOR)} del libro)`;
     return [f, m].filter(Boolean).join(" · ");
   }
