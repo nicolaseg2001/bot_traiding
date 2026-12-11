@@ -2,39 +2,53 @@
 
 Simulador de trading de memecoins (Solana y redes tipo Ethereum). **Solo simulado**: no pide claves, no usa billetera y no envía órdenes.
 
-Hecho con **Next.js 16 + TypeScript**. El motor corre dentro del servidor de Node y guarda todo en `simulador.db` (SQLite), con el mismo formato que la versión anterior en Python, así que el historial se conserva.
+- **App:** Next.js 16 + TypeScript, publicada en **Vercel**.
+- **Datos:** Postgres en **Supabase**.
+- **Motor:** corre por "vueltas". Supabase (`pg_cron` + `pg_net`) llama a `/api/tick` cada 20 s; cada vuelta carga el estado, escanea, vigila las posiciones abiertas y guarda.
+- **Panel:** protegido con contraseña (`PANEL_CLAVE`).
 
-## Cómo se usa
+## Puesta en marcha (una sola vez)
 
-- **Windows:** doble clic en `INICIAR_WINDOWS.bat`
-- **Mac:** doble clic en `INICIAR_MAC.command`
+1. **Supabase:** crear un proyecto. En *Project Settings → Database → Connection string → Transaction pooler* copiar la URL (puerto 6543).
+2. **Variables:** copiar `.env.example` a `.env.local` y completar `DATABASE_URL`, `PANEL_CLAVE` y `CRON_SECRET`.
+3. **Historial anterior** (opcional): `npm run migrar` copia `simulador.db` a Supabase.
+4. **Vercel:** *Add New → Project →* importar el repo de GitHub. En *Environment Variables* cargar las mismas tres variables. Deploy.
+5. **Encender el motor:** `npm run cron -- https://TU-PROYECTO.vercel.app`
 
-Se abre el panel en http://localhost:8777. Hace falta [Node.js](https://nodejs.org) 22.13 o más nuevo.
+Desde ahí, cada `git push` a `main` se publica solo.
 
-### Siempre abierto (Windows)
-
-Doble clic en `DEJAR_SIEMPRE_ABIERTO.bat` (una sola vez): el simulador queda corriendo en segundo plano, sin ventana, arranca solo al iniciar sesión y se reinicia si se cae. Lo que imprime queda en `simulador.log`. Para sacarlo: `QUITAR_SIEMPRE_ABIERTO.bat`.
-
-Si cambiás algo en `lib/config.ts`, volvé a abrir `DEJAR_SIEMPRE_ABIERTO.bat` para que tome los cambios.
-
-A mano:
+## Desarrollar en tu PC
 
 ```bash
 npm install
-npm run dev     # desarrollo, recarga al guardar
-npm run build && npm start   # uso normal
+npm run dev      # panel en http://localhost:8777 (usa la base de .env.local)
+npm run motor    # en otra terminal: hace correr el motor cada 20 s contra tu npm run dev
 ```
+
+Ojo: `.env.local` apunta a la misma base que producción. El motor de tu PC y el de Vercel se turnan (nunca corren a la vez), pero las compras simuladas son las mismas. Para probar sin tocar los datos reales, usá otro proyecto de Supabase en `.env.local`.
 
 ## Dónde está cada cosa
 
 | Archivo | Qué hace |
 |---|---|
-| `lib/config.ts` | **Todos los ajustes**: capital, tamaño de posición, stops, reglas, redes |
-| `lib/api.ts` | Lectura de datos públicos (DexScreener, GeckoTerminal, RugCheck, GoPlus, CoinGecko) |
+| `lib/config.ts` | **Todos los ajustes**: capital, tamaño de posición, stops, reglas, redes, zona horaria |
 | `lib/agentes.ts` | Reglas de cada agente (FINDER, AUDITOR, JUDGE) y cálculo de ventas |
-| `lib/motor.ts` | Motor: escaneo cada 20 s, guardia de posiciones cada 5 s, compras, ventas y cuadre |
-| `app/api`, `app/accion`, `app/datos.csv` | Rutas: estado para el panel, pausar/cerrar y exportar CSV |
+| `lib/motor.ts` | Motor: escaneo, guardia, compras, ventas, cuadre; `vuelta()` y `pedir()` |
+| `lib/api.ts` | Datos públicos (DexScreener, GeckoTerminal, RugCheck, GoPlus, CoinGecko) |
+| `lib/db.ts` | Conexión a Supabase, tablas y turno del motor |
+| `lib/auth.ts` | Contraseña del panel y secreto del cron |
+| `app/api/tick` | Una vuelta del motor (solo con `CRON_SECRET`) |
+| `app/api`, `app/accion`, `app/datos.csv` | Estado para el panel, pausar/cerrar, exportar CSV |
 | `components/` | Panel en React |
+| `supabase/esquema.sql` | Tablas (el motor las crea solo) |
+| `scripts/` | `migrar`, `cron`, `motor` |
 | `python_original/` | Versión anterior en Python (referencia) |
 
-Variables opcionales: `SIMULADOR_DB` (ruta a otra base) y `PORT` (si cambiás el puerto, pasalo también a `next start -p`).
+## Comandos
+
+| Comando | Para qué |
+|---|---|
+| `npm run cron -- URL` | Supabase empieza a llamar al motor cada 20 s |
+| `npm run cron -- --quitar` | Apaga el motor (el panel sigue andando) |
+| `npm run migrar` | Copia `simulador.db` a Supabase (no pisa datos si ya hay) |
+| `npm run typecheck` | Revisa tipos |

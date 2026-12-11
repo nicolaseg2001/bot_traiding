@@ -35,6 +35,10 @@ export const PREFILTRO_REVISAR = 600; // una moneda que no cumple se vuelve a mi
 export const FRENO_FACTOR = 0.5; // con mercado malo compra a la mitad del tamaño
 export const MERCADO_S = 600; // cada cuántos segundos se consulta el estado general del mercado
 export const PUERTO = 8777;
+/** Zona horaria para el horario cerrado, el freno del día y el CSV (el servidor de Vercel está en UTC). */
+export const ZONA = process.env.ZONA_HORARIA || "America/Argentina/Buenos_Aires";
+/** Cada cuánto Supabase despierta al motor (pg_cron). Una vuelta = escaneo + guardia de posiciones. */
+export const VUELTA_S = 20;
 
 /** Redes: id en DexScreener -> [id en GeckoTerminal, id de cadena en GoPlus, costo supuesto por orden en dólares].
  *  Solana se audita con RugCheck; las demás con GoPlus. Una red que no está acá no se opera: no se puede auditar. */

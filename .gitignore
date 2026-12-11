@@ -8,3 +8,7 @@ simulador.db-journal
 simulador.db-wal
 simulador.db-shm
 simulador.log
+*.db
+.env*
+!.env.example
+.vercel

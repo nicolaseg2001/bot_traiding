@@ -39,6 +39,7 @@ export default function Panel() {
   const trae = useCallback(async () => {
     try {
       const r = await fetch("/api", { cache: "no-store" });
+      if (r.status === 401) return location.assign("/login");
       if (!r.ok) throw new Error(String(r.status));
       setD(await r.json());
       setCaido(false);
@@ -59,7 +60,7 @@ export default function Panel() {
   };
 
   const aviso = caido
-    ? "El simulador no responde. ¿Cerraste la ventana negra? Volvé a abrirlo con INICIAR."
+    ? "El panel no puede leer el estado del simulador. Revisá la conexión o la base de datos en Supabase."
     : D ? [D.freno, D.error].filter(Boolean).join(" · ") : "";
 
   return (
@@ -75,7 +76,7 @@ export default function Panel() {
         {D && <Cabecera d={D} />}
         <div className="clock">
           <Reloj />
-          <div>{!D ? "Conectando…" : D.scan ? `ÚLTIMO ESCANEO HACE ${Math.max(0, Math.round(D.ahora - D.scan))} S` : "HACIENDO EL PRIMER ESCANEO…"}</div>
+          <div>{!D ? "Conectando…" : D.scan && D.ahora - D.scan > 120 ? "EL MOTOR NO CORRE HACE " + Math.round((D.ahora - D.scan) / 60) + " MIN" : D.scan ? `ÚLTIMO ESCANEO HACE ${Math.max(0, Math.round(D.ahora - D.scan))} S` : "HACIENDO EL PRIMER ESCANEO…"}</div>
         </div>
       </header>
       <div className="tape">

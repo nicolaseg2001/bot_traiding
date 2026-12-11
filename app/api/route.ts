@@ -1,10 +1,11 @@
-import { esLocal, no } from "@/lib/local";
-import { motor } from "@/lib/motor";
+import { autorizado, no } from "@/lib/auth";
+import { Motor } from "@/lib/motor";
 
 export const dynamic = "force-dynamic";
 
 /** Foto completa del estado para el panel. */
-export function GET(req: Request) {
-  if (!esLocal(req)) return no(403);
-  return Response.json(motor().foto(), { headers: { "Cache-Control": "no-store" } });
+export async function GET(req: Request) {
+  if (!autorizado(req)) return no(401);
+  const M = await Motor.cargar();
+  return Response.json(await M.foto(), { headers: { "Cache-Control": "no-store" } });
 }

@@ -1,15 +1,15 @@
 // ---------------- MOTOR ----------------
-// Corre dentro del servidor de Next.js (Node). Dos bucles independientes: escaneo de monedas nuevas y guardia de posiciones.
+// Funciona por "vueltas": cada vuelta (POST /api/tick, disparada por Supabase cada 20 s) carga el estado desde Postgres,
+// escanea monedas nuevas, vigila las posiciones abiertas, aplica los pedidos del panel y guarda todo de nuevo.
 import "server-only";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { Api } from "./api";
 import { desgloseVenta, ESTAFA, FUN, prefiltro, ventaNeta } from "./agentes";
 import {
-  AGENTES, ATH_POR_ESCANEO, CAPITAL, COMISION, COSTO_RED, costoRed, EDAD_MAX, ESCANEO_S, ESPERA_MAX, FRENO_DIA, FRENO_FACTOR,
-  FRENO_MIEDO, FRENO_SOL_24H, GUARDIA_S, HORARIO_CERRADO, LIQ_CAIDA, MAX_ABIERTAS, MAX_ENTRADAS_HORA, MAX_RADAR, MERCADO_S,
-  normalizar, POSICION_PCT, PREFILTRO_REVISAR, RED_CARA, STOP, TOMA_1, TOMA_2, TRAIL,
+  AGENTES, ATH_POR_ESCANEO, CAPITAL, COMISION, COSTO_RED, costoRed, EDAD_MAX, ESPERA_MAX, FRENO_DIA, FRENO_FACTOR,
+  FRENO_MIEDO, FRENO_SOL_24H, HORARIO_CERRADO, LIQ_CAIDA, MAX_ABIERTAS, MAX_ENTRADAS_HORA, MAX_RADAR, MERCADO_S,
+  normalizar, POSICION_PCT, PREFILTRO_REVISAR, RED_CARA, STOP, TOMA_1, TOMA_2, TRAIL, VUELTA_S, ZONA,
 } from "./config";
+import { esquema, soltarTurno, sql, tomarTurno } from "./db";
 import type {
   Cadena, Cerrada, Contexto, Cuadre, Estado, EstadoMotor, Evento, Foto, Link, Mercado, Obs, Posicion, Resultado,
 } from "./tipos";
@@ -17,11 +17,27 @@ import type {
 const ahora = () => Date.now() / 1000;
 const nombre = (e: unknown) => (e instanceof Error ? e.name : "Error");
 const pct0 = (x: number) => `${Math.round(x * 100)}%`;
-const hoyLocal = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+/** Fecha (AAAA-MM-DD) y hora local en la zona configurada, no en la del servidor. */
+const local = () => {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", { timeZone: ZONA, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" })
+      .formatToParts(new Date()).map((x) => [x.type, x.value]),
+  );
+  return { dia: `${p.year}-${p.month}-${p.day}`, hora: Number(p.hour) };
 };
 const TIPO_EV: Record<Estado, string> = { ok: "PASA", espera: "ESPERA", veto: "VETO" };
+
+/** Lo que el motor necesita recordar entre vueltas además del estado principal (antes vivía en memoria). */
+interface Runtime {
+  error: string; ultScan: number; ultGuardia: number; ctx: Contexto | null;
+  rechazo: Record<string, [number, string]>; pref: Record<string, number>;
+}
+
+const nuevo = (): EstadoMotor => ({
+  caja: CAPITAL, inicio: ahora(), sol0: null, sol: null, pausa: false, pos: {}, cerradas: [], obs: {},
+  ag: Object.fromEntries(Object.keys(AGENTES).map((a) => [a, { rev: 0, fren: 0, ult: "Todavía sin actividad" }])),
+  dia: null, dia0: CAPITAL, entradas: [], descartadas: [], costos: { com: 0, red: 0, imp: 0 }, costos_desde: ahora(),
+});
 
 export class Motor {
   S: EstadoMotor;
@@ -32,22 +48,22 @@ export class Motor {
   cupoAth = 0;
   rechazo: Record<string, [number, string]> = {}; // filtro en origen: monedas que no cumplen (se revisan a los 10 min)
   pref: Record<string, number> = {}; // conteo por motivo
-  private db: DatabaseSync;
+  private eventos: Evento[] = []; // se escriben en la base al guardar
+  private puntos: [number, number, number | null][] = [];
 
-  constructor(ruta: string, private api: Api) {
-    this.db = new DatabaseSync(ruta);
-    this.db.exec(
-      "create table if not exists kv(k text primary key,v text);" +
-        "create table if not exists ev(t real,tipo text,sim text,agente text,txt text);" +
-        "create table if not exists eq(t real,v real,sol real);",
-    );
-    const f = this.db.prepare("select v from kv where k='s'").get() as { v: string } | undefined;
-    const nuevo = (): EstadoMotor => ({
-      caja: CAPITAL, inicio: ahora(), sol0: null, sol: null, pausa: false, pos: {}, cerradas: [], obs: {},
-      ag: Object.fromEntries(Object.keys(AGENTES).map((a) => [a, { rev: 0, fren: 0, ult: "Todavía sin actividad" }])),
-      dia: null, dia0: CAPITAL, entradas: [], descartadas: [], costos: { com: 0, red: 0, imp: 0 }, costos_desde: ahora(),
-    });
-    const S = (this.S = f ? (JSON.parse(f.v) as EstadoMotor) : nuevo());
+  /** Lee el estado guardado en Supabase (o arranca uno nuevo). */
+  static async cargar(api = new Api()): Promise<Motor> {
+    await esquema();
+    const filas = await sql()<{ k: string; v: unknown }[]>`select k, v from kv where k in ('s', 'rt')`;
+    const kv = Object.fromEntries(filas.map((f) => [f.k, f.v]));
+    const M = new Motor((kv.s as EstadoMotor) ?? null, api);
+    Object.assign(M, (kv.rt as Runtime) ?? {});
+    return M;
+  }
+
+  constructor(guardado: EstadoMotor | null, private api: Api) {
+    const S = (this.S = guardado ?? nuevo());
+    if (!guardado) this.ev("SISTEMA", "", "", "Simulador creado");
 
     // Migraciones de datos guardados por versiones anteriores (igual que en la versión en Python)
     if (!S.cerradas.length && !Object.keys(S.pos).length && S.caja === 10.0) {
@@ -90,7 +106,6 @@ export class Motor {
     for (const [k, p] of Object.entries(S.pos)) p.mint = k;
     for (const x of S.cerradas) x.mint = normalizar(x.mint);
     S.descartadas = [...new Set(S.descartadas.map(normalizar))];
-    this.ev("SISTEMA", "", "", "Simulador iniciado");
   }
 
   /** Una moneda vetada sale del radar y queda anotada para no volver a entrar. */
@@ -106,12 +121,32 @@ export class Motor {
     k.imp += imp;
   }
 
-  guardar() {
-    this.db.prepare("insert or replace into kv values('s',?)").run(JSON.stringify(this.S));
+  /** Las vueltas guardan todo junto al final (persistir); se deja para no cambiar la lógica copiada del Python. */
+  guardar() {}
+
+  /** Escribe en Supabase el estado, los eventos y los puntos del gráfico acumulados en esta vuelta. */
+  async persistir() {
+    const s = sql();
+    const rt: Runtime = { error: this.error, ultScan: this.ultScan, ultGuardia: this.ultGuardia, ctx: this.ctx, rechazo: this.rechazo, pref: this.pref };
+    await s.begin(async (tx) => {
+      await tx`insert into kv ${tx([{ k: "s", v: tx.json(this.S as never) }, { k: "rt", v: tx.json(rt as never) }])}
+               on conflict (k) do update set v = excluded.v`;
+      if (this.eventos.length)
+        await tx`insert into ev ${tx(this.eventos.map(([t, tipo, sim, agente, txt]) => ({ t, tipo, sim, agente, txt })))}`;
+      if (this.puntos.length) await tx`insert into eq ${tx(this.puntos.map(([t, v, sol]) => ({ t, v, sol })))}`;
+    });
+    this.eventos = [];
+    this.puntos = [];
+  }
+
+  /** Pedidos del panel (pausar, cerrar) que quedaron en cola: se aplican y se borran. */
+  async aplicarAcciones() {
+    const filas = await sql()<{ id: number; a: string; mint: string | null }[]>`delete from acciones returning id, a, mint`;
+    for (const f of filas.sort((x, y) => Number(x.id) - Number(y.id))) this.accion(f.a, f.mint);
   }
 
   ev(tipo: string, sim: string, ag: string, txt: string) {
-    this.db.prepare("insert into ev values(?,?,?,?,?)").run(ahora(), tipo, sim, ag, txt);
+    this.eventos.push([ahora(), tipo, sim, ag, txt]);
     if (ag in this.S.ag) this.S.ag[ag].ult = `${sim}: ${txt}`;
   }
 
@@ -125,13 +160,12 @@ export class Motor {
   }
 
   freno() {
-    const t = this.total(), hoy = hoyLocal();
+    const t = this.total(), { dia: hoy, hora: h } = local();
     if (this.S.dia !== hoy) {
       this.S.dia = hoy;
       this.S.dia0 = t;
     }
     if (t <= this.S.dia0 * (1 - FRENO_DIA)) return `Freno del día: perdió más de ${pct0(FRENO_DIA)} hoy`;
-    const h = new Date().getHours();
     if (HORARIO_CERRADO[0] <= h && h < HORARIO_CERRADO[1])
       return `Fuera de horario: no compra entre las ${HORARIO_CERRADO[0]}:00 y las ${HORARIO_CERRADO[1]}:00`;
     return this.S.pausa ? "Pausado por vos" : "";
@@ -231,8 +265,7 @@ export class Motor {
     }
     if (!fallas) this.error = "";
     this.ultScan = ahora();
-    this.db.prepare("insert into eq values(?,?,?)").run(ahora(), this.total(), this.S.sol);
-    this.guardar();
+    this.puntos.push([ahora(), this.total(), this.S.sol]);
   }
 
   async evaluar(mint: string, m: Mercado) {
@@ -431,53 +464,64 @@ export class Motor {
     };
   }
 
-  foto(): Foto {
-    const S = this.S, c = S.cerradas;
-    const eq = (this.db.prepare("select t,v,sol from eq order by t").all() as { t: number; v: number; sol: number | null }[]).map(
-      (r) => [r.t, r.v, r.sol] as [number, number, number | null],
-    );
-    const paso = Math.max(1, Math.floor(eq.length / 400));
-    const ev = (this.db.prepare("select t,tipo,sim,agente,txt from ev order by rowid desc limit 150").all() as Record<string, never>[]).map(
-      (r) => [r.t, r.tipo, r.sim, r.agente, r.txt] as Evento,
-    );
+  async foto(): Promise<Foto> {
+    const S = this.S, c = S.cerradas, s = sql();
+    // Hasta ~400 puntos del gráfico (salteando parejo) más el último, calculado en la base para no traer miles de filas.
+    const [eq, ev] = await Promise.all([
+      s<{ t: number; v: number; sol: number | null }[]>`
+        select t, v, sol from (
+          select t, v, sol, row_number() over (order by t) as rn, count(*) over () as n from eq
+        ) x where (rn - 1) % greatest(1, n / 400) = 0 or rn = n order by t`,
+      s<{ t: number; tipo: string; sim: string; agente: string; txt: string }[]>`
+        select t, tipo, sim, agente, txt from ev order by id desc limit 150`,
+    ]);
     return {
       ahora: ahora(), capital: CAPITAL, total: this.total(), caja: S.caja, inicio: S.inicio, freno: this.aviso(), filtro: this.pref,
       pausa: S.pausa, error: this.error, mercado: this.ctx, cuadre: this.cuadre(), scan: this.ultScan, guardia: this.ultGuardia,
-      sol: S.sol, sol0: S.sol0, eq: [...eq.filter((_, i) => i % paso === 0), ...eq.slice(-1)],
+      sol: S.sol, sol0: S.sol0, eq: eq.map((r) => [r.t, r.v, r.sol]),
       agentes: Object.entries(AGENTES).map(([n, d]) => ({ n, d, ...S.ag[n] })),
       pos: Object.values(S.pos).map((p) => ({ ...p, valor: this.valor(p), gan: p.cobrado + this.valor(p) - p.usd })),
       cerradas: [...c].reverse().slice(0, 200), n: c.length, descartadas: S.descartadas.length,
       gan: c.filter((x) => x.ganancia > 0).length, fees: { com: COMISION, red: COSTO_RED },
       radar: Object.entries(S.obs).map(([k, o]) => ({ mint: k, res: o.res, m: o.m, c: o.c, fin: o.fin, t: o.t })),
-      ev,
+      ev: ev.map((r) => [r.t, r.tipo, r.sim, r.agente, r.txt] as Evento),
     };
   }
 }
 
-/** Repite fn cada `cada` segundos sin superponerse: si una vuelta tarda, la siguiente espera a que termine. */
-function bucle(fn: () => Promise<void>, cada: number, M: Motor) {
-  const vuelta = async () => {
-    const t = Date.now();
-    try {
-      await fn();
-    } catch (e) {
-      M.error = `Error interno: ${nombre(e)}: ${e instanceof Error ? e.message : String(e)}`;
-    }
-    setTimeout(vuelta, Math.max(1000, cada * 1000 - (Date.now() - t)));
-  };
-  vuelta();
+/** Una vuelta completa del motor. Devuelve qué hizo (para el registro de Vercel). */
+export async function vuelta(): Promise<{ ok: boolean; motivo: string; ms: number }> {
+  const t0 = Date.now();
+  await esquema();
+  if (!(await tomarTurno(90))) return { ok: false, motivo: "otra vuelta está trabajando", ms: Date.now() - t0 };
+  try {
+    const M = await Motor.cargar();
+    await M.aplicarAcciones();
+    const hacer: Promise<void>[] = [M.vigilar()];
+    // El escaneo va cada VUELTA_S; si el cron llega un poco antes de tiempo se espera a la próxima.
+    if (ahora() - M.ultScan >= VUELTA_S - 3) hacer.push(M.escanear());
+    for (const r of await Promise.allSettled(hacer))
+      if (r.status === "rejected") M.error = `Error interno: ${nombre(r.reason)}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`;
+    // Segunda pasada de la guardia si el escaneo tardó: las posiciones abiertas no quedan 20 s sin mirar.
+    if (Object.keys(M.S.pos).length && ahora() - M.ultGuardia >= 5) await M.vigilar().catch(() => {});
+    await M.aplicarAcciones(); // lo que se pidió desde el panel mientras corría la vuelta
+    await M.persistir();
+    return { ok: true, motivo: "vuelta completa", ms: Date.now() - t0 };
+  } finally {
+    await soltarTurno();
+  }
 }
 
-// Un solo motor por proceso, aunque Next.js recargue módulos en desarrollo.
-const g = globalThis as unknown as { __motor?: Motor };
-
-export function motor(): Motor {
-  if (!g.__motor) {
-    const ruta = process.env.SIMULADOR_DB || path.join(process.cwd(), "simulador.db");
-    const M = (g.__motor = new Motor(ruta, new Api()));
-    bucle(() => M.escanear(), ESCANEO_S, M);
-    bucle(() => M.vigilar(), GUARDIA_S, M);
-    console.log(`\n  SIMULADOR FUNCIONANDO -> http://localhost:${process.env.PORT || 8777}\n  Base de datos: ${ruta}\n`);
+/** Pedido del panel: queda en cola y, si el motor está libre, se aplica enseguida. */
+export async function pedir(a: string, mint: string | null) {
+  await esquema();
+  await sql()`insert into acciones (a, mint) values (${a}, ${mint})`;
+  if (!(await tomarTurno(20))) return; // lo aplica la vuelta en curso antes de guardar
+  try {
+    const M = await Motor.cargar();
+    await M.aplicarAcciones();
+    await M.persistir();
+  } finally {
+    await soltarTurno();
   }
-  return g.__motor;
 }
