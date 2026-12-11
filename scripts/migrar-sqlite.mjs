@@ -9,10 +9,11 @@ import postgres from "postgres";
 const args = process.argv.slice(2);
 const pisar = args.includes("--pisar");
 const ruta = args.find((a) => !a.startsWith("--")) ?? "simulador.db";
-if (!process.env.DATABASE_URL) throw new Error("Falta DATABASE_URL en .env.local");
+const DATABASE_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+if (!DATABASE_URL) throw new Error("Falta DATABASE_URL (o POSTGRES_URL) en .env.local");
 
 const lite = new DatabaseSync(ruta, { readOnly: true });
-const s = postgres(process.env.DATABASE_URL, { prepare: false, onnotice: () => {} });
+const s = postgres(DATABASE_URL, { prepare: false, onnotice: () => {} });
 
 try {
   await s.unsafe(readFileSync(new URL("../supabase/esquema.sql", import.meta.url), "utf8"));

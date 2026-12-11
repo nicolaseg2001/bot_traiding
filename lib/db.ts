@@ -2,14 +2,22 @@
 import "server-only";
 import postgres from "postgres";
 
+/** DATABASE_URL, o POSTGRES_URL si la conexión la creó la integración de Supabase en Vercel.
+ *  Se sacan parámetros propios de esa integración (supa, pgbouncer) que Postgres no reconoce. */
+export function urlBase(): string {
+  const cruda = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+  if (!cruda) throw new Error("Falta DATABASE_URL (o POSTGRES_URL): cargá la conexión de Supabase en .env.local o en Vercel");
+  const u = new URL(cruda);
+  for (const p of ["supa", "pgbouncer"]) u.searchParams.delete(p);
+  return u.toString();
+}
+
 const g = globalThis as unknown as { __sql?: postgres.Sql; __esquema?: Promise<void> };
 
 /** Un solo cliente por proceso. prepare:false porque el pooler de Supabase (puerto 6543) no admite sentencias preparadas. */
 export function sql(): postgres.Sql {
   if (!g.__sql) {
-    const url = process.env.DATABASE_URL;
-    if (!url) throw new Error("Falta DATABASE_URL: copiá .env.example a .env.local y poné la conexión de Supabase");
-    g.__sql = postgres(url, { prepare: false, max: 3, idle_timeout: 20, connect_timeout: 15, onnotice: () => {} });
+    g.__sql = postgres(urlBase(), { prepare: false, max: 3, idle_timeout: 20, connect_timeout: 15, onnotice: () => {} });
   }
   return g.__sql;
 }

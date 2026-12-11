@@ -4,8 +4,9 @@
 import postgres from "postgres";
 
 const arg = process.argv[2];
-const { DATABASE_URL, CRON_SECRET } = process.env;
-if (!DATABASE_URL || !CRON_SECRET) throw new Error("Faltan DATABASE_URL o CRON_SECRET en .env.local");
+const { CRON_SECRET } = process.env;
+const DATABASE_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+if (!DATABASE_URL || !CRON_SECRET) throw new Error("Faltan DATABASE_URL (o POSTGRES_URL) o CRON_SECRET en .env.local");
 if (!arg) throw new Error("Falta la dirección publicada. Ejemplo: npm run cron -- https://tu-proyecto.vercel.app");
 
 const s = postgres(DATABASE_URL, { prepare: false, onnotice: () => {} });
