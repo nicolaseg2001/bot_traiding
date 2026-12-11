@@ -12,17 +12,20 @@ const igual = (a: string, b: string) => {
 /** Valor de la cookie de sesión: depende de la clave, así que cambiar PANEL_CLAVE cierra todas las sesiones. */
 export const ficha = (clave: string) => createHash("sha256").update(`mesa-de-agentes:${clave}`).digest("hex");
 
+/** La clave configurada, sin espacios ni saltos de línea que se cuelan al pegarla en Vercel. */
+export const claveServidor = () => (process.env.PANEL_CLAVE ?? "").trim();
+
 /** En tu computadora sin PANEL_CLAVE se entra directo; publicado (Vercel), sin clave no entra nadie. */
-const sinClave = () => !process.env.PANEL_CLAVE && !process.env.VERCEL;
+const sinClave = () => !claveServidor() && !process.env.VERCEL;
 
 export function claveCorrecta(intento: string) {
-  const clave = process.env.PANEL_CLAVE;
-  return !!clave && igual(intento, clave);
+  const clave = claveServidor();
+  return !!clave && igual(intento.trim(), clave);
 }
 
 export function sesionValida(valor: string | undefined) {
   if (sinClave()) return true;
-  const clave = process.env.PANEL_CLAVE;
+  const clave = claveServidor();
   return !!clave && !!valor && igual(valor, ficha(clave));
 }
 
