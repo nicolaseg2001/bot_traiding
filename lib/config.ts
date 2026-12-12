@@ -2,7 +2,19 @@
 export const CAPITAL = 100.0; // dólares virtuales iniciales
 export const POSICION_PCT = 0.02; // 2% del libro actual: en memecoins se supone que cada compra se puede perder entera
 export const MAX_ABIERTAS = 5; // posiciones al mismo tiempo
-export const MAX_ENTRADAS_HORA = 6; // entradas nuevas por hora
+/** Qué estrategia usa el motor:
+ *  "rapida"   = entra solo si el precio viene subiendo en los últimos escaneos y sale enseguida:
+ *               pérdida chica (RAPIDA_STOP), asegura ganancia apenas llega a RAPIDA_TOMA y no espera más de RAPIDA_MIN.
+ *  "paciente" = la de siempre: stop -35%, vende la mitad al doble y el resto corre con TRAIL. */
+export const ESTRATEGIA: "rapida" | "paciente" = "rapida";
+// --- estrategia rápida: solo estos 3 se ajustan ---
+export const RAPIDA_TOMA = 10; // % de suba del precio desde la compra en que empieza a asegurar la ganancia
+export const RAPIDA_STOP = -5; // % de baja del precio en que vende para cortar la pérdida (más cerca de 0 = vende por ruido)
+export const RAPIDA_MIN = 10; // minutos máximos con la posición abierta: si no arrancó, se libera la plata
+// derivados (no tocar): el seguimiento es un tercio de la toma; la protección se arma a la mitad de la toma
+export const RAPIDA_TRAIL = RAPIDA_TOMA / 3; // % de caída desde el máximo que se tolera una vez alcanzada la toma
+export const RAPIDA_IMPULSO = 3; // escaneos seguidos con precio en suba para entrar (cada escaneo son VUELTA_S segundos)
+export const MAX_ENTRADAS_HORA = ESTRATEGIA === "rapida" ? 12 : 6; // entradas nuevas por hora (la rápida rota más)
 export const SLIPPAGE_MAX = 0.03; // deslizamiento máximo permitido
 export const ESCANEO_S = 20; // segundos entre escaneos de monedas nuevas
 export const GUARDIA_S = 5; // segundos entre controles de posiciones abiertas
@@ -21,7 +33,7 @@ export const LIQ_MIN = 20_000;
 export const TOP10_MAX = 25; // % máximo de los 10 mayores (sin pozo ni curva)
 export const DEV_MAX = 5; // % máximo del creador
 export const LIQ_CAIDA = 40; // si la liquidez cae este % desde la compra, vende todo
-export const STOP = -35; // stop %
+export const STOP = -35; // stop % (estrategia paciente)
 export const TOMA_1 = 100; // vende 50% en TOMA_1 (recupera lo invertido)
 export const TOMA_2: number | null = null; // null = sin segunda venta
 export const TRAIL = 35; // el resto corre sin techo hasta caer TRAIL% desde el máximo
@@ -94,5 +106,7 @@ export const AGENTES: Record<string, string> = {
   AUDITOR: "Revisa contrato y tenedores (RugCheck en Solana, GoPlus en las otras redes) y aplica las reglas 3 a 6",
   JUDGE: "Puntúa sobrevivientes y exige 80 o más",
   STAGER: `Calcula el ${Math.round(POSICION_PCT * 100)}% del libro y fija el stop antes de entrar`,
-  CLOSER: "Vigila salidas, stops y transferencia del creador",
+  CLOSER: ESTRATEGIA === "rapida"
+    ? `Compara el precio en cada vuelta: corta en ${RAPIDA_STOP}%, asegura ganancia desde +${RAPIDA_TOMA}% y no pasa los ${RAPIDA_MIN} min`
+    : "Vigila salidas, stops y transferencia del creador",
 };

@@ -1,6 +1,7 @@
 // ---------------- AGENTES: devuelven [estado, motivo]. ok / espera (se revisa después) / veto (definitivo) ----------------
 import {
-  ATH_MARGEN, COMISION, COSTO_RED, DEV_MAX, EDAD_MAX, INSIDERS_MAX, LIQ_MIN, LP_MIN, SUBA_1H_MAX, TOP10_MAX, VOL_MAX,
+  ATH_MARGEN, COMISION, COSTO_RED, DEV_MAX, EDAD_MAX, INSIDERS_MAX, LIQ_MIN, LP_MIN, RAPIDA_IMPULSO, SUBA_1H_MAX, TOP10_MAX,
+  VOL_MAX,
 } from "./config";
 import type { Cadena, Mercado, Obs, Resultado } from "./tipos";
 
@@ -61,6 +62,22 @@ export function juez(_o: Obs, m: Mercado, c: Cadena): Resultado {
   const score = Math.max(0, Math.min(100, 100 - Math.round(c.top10 * 0.5) - Math.round((c.dev || 0) * 2) - Math.round(Math.max(0, -m.c5) * 0.5)));
   if (score < 80) return ["espera", `Puntaje ${score}: mínimo 80`];
   return ["ok", `Puntaje ${score}: liquidez verificable, tenencia concentrada dentro del límite`];
+}
+
+/** Estrategia rápida: el precio tiene que venir subiendo en cada uno de los últimos escaneos y en los últimos 5 min.
+ *  Devuelve "" si hay impulso, o el motivo si no. */
+export function impulso(o: Obs, m: Mercado): string {
+  const p = o.hist.slice(-(RAPIDA_IMPULSO + 1)).map((h) => h[2]);
+  if (p.length < RAPIDA_IMPULSO + 1) return `faltan escaneos para medir el impulso (${p.length}/${RAPIDA_IMPULSO + 1})`;
+  for (let i = 1; i < p.length; i++) if (!(p[i] > p[i - 1])) return "el precio no viene subiendo en cada escaneo";
+  if (m.c5 <= 0) return `en 5 min va ${m.c5.toFixed(1)}%`;
+  return "";
+}
+
+/** Precio (en % sobre la entrada) en que la venta cubre lo invertido con comisión y red de ida y vuelta. */
+export function equilibrio(usd: number, tokens: number, entrada: number, red = COSTO_RED): number {
+  if (tokens <= 0 || entrada <= 0) return 0;
+  return (((usd + red) / (tokens * (1 - COMISION))) / entrada - 1) * 100;
 }
 
 /** Orden en que cada moneda pasa por los agentes. El AUDITOR necesita el informe de contrato (c). */

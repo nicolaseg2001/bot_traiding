@@ -3,9 +3,9 @@
 // escanea monedas nuevas, vigila las posiciones abiertas, aplica los pedidos del panel y guarda todo de nuevo.
 import "server-only";
 import { Api } from "./api";
-import { desgloseVenta, ESTAFA, FUN, prefiltro, ventaNeta } from "./agentes";
+import { desgloseVenta, equilibrio, ESTAFA, FUN, impulso, prefiltro, ventaNeta } from "./agentes";
 import {
-  AGENTES, ATH_POR_ESCANEO, CAPITAL, COMISION, COSTO_RED, costoRed, EDAD_MAX, ESPERA_MAX, FRENO_DIA, FRENO_FACTOR,
+  AGENTES, ATH_POR_ESCANEO, ESTRATEGIA, RAPIDA_MIN, RAPIDA_STOP, RAPIDA_TOMA, RAPIDA_TRAIL, CAPITAL, COMISION, COSTO_RED, costoRed, EDAD_MAX, ESPERA_MAX, FRENO_DIA, FRENO_FACTOR,
   FRENO_MIEDO, FRENO_SOL_24H, SIN_COMPRAS_MIEDO, HORARIO_CERRADO, LIQ_CAIDA, MAX_ABIERTAS, MAX_ENTRADAS_HORA, MAX_RADAR, MERCADO_S,
   normalizar, POSICION_PCT, PREFILTRO_REVISAR, RED_CARA, STOP, TOMA_1, TOMA_2, TRAIL, VUELTA_S, ZONA,
 } from "./config";
@@ -26,6 +26,9 @@ const local = () => {
   return { dia: `${p.year}-${p.month}-${p.day}`, hora: Number(p.hour) };
 };
 const TIPO_EV: Record<Estado, string> = { ok: "PASA", espera: "ESPERA", veto: "VETO" };
+const RAPIDA = ESTRATEGIA === "rapida";
+/** Stop de la estrategia activa. */
+const STOP_ACTUAL = RAPIDA ? RAPIDA_STOP : STOP;
 
 /** Lo que el motor necesita recordar entre vueltas además del estado principal (antes vivía en memoria). */
 interface Runtime {
@@ -89,7 +92,7 @@ export class Motor {
       S.costos = k;
       S.costos_desde = ahora();
     }
-    for (const p of Object.values(S.pos)) p.stop = STOP; // las posiciones abiertas también usan el stop actual
+    for (const p of Object.values(S.pos)) p.stop = STOP_ACTUAL; // las posiciones abiertas también usan el stop actual
     for (const [mint, o] of Object.entries(S.obs)) {
       const r = o.res?.FINDER;
       if (o.fin && r && r[0] === "veto" && r[1].startsWith("Regla 1")) o.fin = false; // vetadas por la regla vieja: se revisan de nuevo
@@ -324,7 +327,10 @@ export class Motor {
     }
     o.res = Object.fromEntries(Object.entries(res).map(([k, v]) => [k, [...v] as Resultado]));
     if (Object.values(res).some((v) => v[0] === "veto")) return this.descartar(mint);
-    if (res.JUDGE?.[0] === "ok") this.comprar(mint, m, res.JUDGE[1]);
+    if (res.JUDGE?.[0] !== "ok") return;
+    // Estrategia rápida: además de pasar las reglas, el precio tiene que venir subiendo (se sigue mirando en cada escaneo)
+    if (RAPIDA && impulso(o, m)) return;
+    this.comprar(mint, m, res.JUDGE[1]);
   }
 
   comprar(mint: string, m: Mercado, riesgo: string) {
@@ -344,12 +350,12 @@ export class Motor {
     S.pos[mint] = {
       mint, sim, costo_red: cr, url: m.url, par: m.par, usd, tokens: ((neto / m.precio) * r) / (r + neto),
       entrada: m.precio, precio: m.precio, liq: m.liq, liq0: m.liq, pico: m.precio, t: ahora(),
-      stop: STOP, vendido: 0, cobrado: 0, faltas: 0, riesgo, h5: [], cerrar: false,
+      stop: STOP_ACTUAL, vendido: 0, cobrado: 0, faltas: 0, riesgo, h5: [], cerrar: false,
     };
     S.entradas.push(t);
     S.obs[mint].fin = true;
     this.ev("COMPRA", sim, "STAGER",
-      `Entrada $${usd.toFixed(2)}; stop ${STOP}%; tamaño ${pct0(pct)} del libro${pct < POSICION_PCT ? " (mercado malo)" : ""}. ${riesgo}`);
+      `${RAPIDA ? "Rápida: entra con el precio en suba. " : ""}Entrada $${usd.toFixed(2)}; stop ${STOP_ACTUAL}%; tamaño ${pct0(pct)} del libro${pct < POSICION_PCT ? " (mercado malo)" : ""}. ${riesgo}`);
     this.guardar();
   }
 
@@ -406,6 +412,7 @@ export class Motor {
     if (p.liq < p.liq0 * (1 - LIQ_CAIDA / 100))
       return this.cerrar(mint, `La liquidez cayó ${(100 * (1 - p.liq / p.liq0)).toFixed(0)}% desde la compra: posible retiro del creador`);
     if (pct <= p.stop) return this.cerrar(mint, `Límite de pérdida (${pct.toFixed(0)}%); stop fijo`);
+    if (RAPIDA) return this.salidaRapida(mint, p, pct, t);
     const venderParte = (vendido: number, etiqueta: string) => {
       const [v, ...k] = desgloseVenta(p.tokens / 2, p.precio, p.liq, p.costo_red ?? COSTO_RED);
       this.gasto(k[0], k[1], k[2]);
@@ -419,6 +426,24 @@ export class Motor {
     if (pct >= TOMA_1 && p.vendido < 50) venderParte(50, "50%");
     if (TOMA_2 && pct >= TOMA_2 && p.vendido >= 50 && p.vendido < 75) venderParte(75, "25%");
     if (p.vendido >= 50 && p.precio < p.pico * (1 - TRAIL / 100)) return this.cerrar(mint, `Cayó ${TRAIL}% desde el máximo`);
+  }
+
+  /** Estrategia rápida: compara el precio en cada vuelta y sale entero, sin ventas parciales.
+   *  - Desde +RAPIDA_TOMA%: sigue al máximo y vende si cae RAPIDA_TRAIL% desde ahí (nunca debajo del equilibrio).
+   *  - Si llegó a la mitad de la toma y vuelve al equilibrio: vende sin perder en vez de esperar al stop.
+   *  - A los RAPIDA_MIN minutos vende igual: la plata quieta no rinde. */
+  salidaRapida(mint: string, p: Posicion, pct: number, t: number) {
+    const eq = equilibrio(p.usd, p.tokens, p.entrada, p.costo_red ?? COSTO_RED);
+    const max = (p.pico / p.entrada - 1) * 100;
+    const piso = eq + 1; // 1 punto arriba del equilibrio para cubrir el deslizamiento de la venta
+    if (max >= RAPIDA_TOMA) {
+      const sigue = Math.max(piso, ((p.pico * (1 - RAPIDA_TRAIL / 100)) / p.entrada - 1) * 100);
+      if (pct <= sigue) return this.cerrar(mint, `Aseguró ganancia: llegó a +${max.toFixed(0)}% y bajó a +${pct.toFixed(0)}%`);
+    } else if (max >= RAPIDA_TOMA / 2 && pct <= piso) {
+      return this.cerrar(mint, `Llegó a +${max.toFixed(0)}% y volvió al equilibrio: sale sin perder`);
+    }
+    if ((t - p.t) / 60 >= RAPIDA_MIN)
+      return this.cerrar(mint, `${RAPIDA_MIN} min sin despegar (${pct >= 0 ? "+" : ""}${pct.toFixed(0)}%): libera la plata`);
   }
 
   cerrar(mint: string, motivo: string) {
