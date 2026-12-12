@@ -11,6 +11,8 @@ export const ESTRATEGIA: "rapida" | "paciente" = "rapida";
 export const RAPIDA_TOMA = 10; // % de suba del precio desde la compra en que empieza a asegurar la ganancia
 export const RAPIDA_STOP = -5; // % de baja del precio en que vende para cortar la pérdida (más cerca de 0 = vende por ruido)
 export const RAPIDA_MIN = 10; // minutos máximos con la posición abierta: si no arrancó, se libera la plata
+// Regla 2 en la rápida: una moneda de más de 6 h también entra sin estar en máximo histórico si sube esto en 1 h (y en 5 min)
+export const RAPIDA_SUBA_VIEJA = 10;
 // derivados (no tocar): el seguimiento es un tercio de la toma; la protección se arma a la mitad de la toma
 export const RAPIDA_TRAIL = RAPIDA_TOMA / 3; // % de caída desde el máximo que se tolera una vez alcanzada la toma
 export const RAPIDA_IMPULSO = 3; // escaneos seguidos con precio en suba para entrar (cada escaneo son VUELTA_S segundos)
@@ -43,7 +45,7 @@ export const VOL_MAX = 3; // Regla 7: volumen de 1 h mayor a 3 veces la liquidez
 export const SUBA_1H_MAX = 100; // Regla 7: ya subió más de 100% en 1 h = se llega tarde
 export const FRENO_SOL_24H = -5; // freno de mercado: si SOL cayó más de 5% en 24 h compra a menor tamaño
 export const FRENO_MIEDO = 20; // freno de mercado: con miedo debajo de 20 compra a menor tamaño
-export const SIN_COMPRAS_MIEDO = 20; // con miedo debajo de esto no compra nada (0 = desactivado). Gana sobre FRENO_MIEDO
+export const SIN_COMPRAS_MIEDO = 0; // con miedo debajo de esto no compra nada (0 = desactivado: con miedo compra a menor tamaño por FRENO_MIEDO). Gana sobre FRENO_MIEDO
 export const PREFILTRO_REVISAR = 600; // una moneda que no cumple se vuelve a mirar a los 10 min
 export const FRENO_FACTOR = 0.5; // con mercado malo compra a la mitad del tamaño
 export const MERCADO_S = 600; // cada cuántos segundos se consulta el estado general del mercado

@@ -1,6 +1,7 @@
 // ---------------- AGENTES: devuelven [estado, motivo]. ok / espera (se revisa después) / veto (definitivo) ----------------
 import {
-  ATH_MARGEN, COMISION, COSTO_RED, DEV_MAX, EDAD_MAX, INSIDERS_MAX, LIQ_MIN, LP_MIN, RAPIDA_IMPULSO, SUBA_1H_MAX, TOP10_MAX,
+  ATH_MARGEN, COMISION, COSTO_RED, DEV_MAX, EDAD_MAX, ESTRATEGIA, INSIDERS_MAX, LIQ_MIN, LP_MIN, RAPIDA_IMPULSO, RAPIDA_SUBA_VIEJA,
+  SUBA_1H_MAX, TOP10_MAX,
   VOL_MAX,
 } from "./config";
 import type { Cadena, Mercado, Obs, Resultado } from "./tipos";
@@ -9,10 +10,13 @@ export const OK: Resultado = ["ok", "Sin problemas"];
 const usd0 = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 0 });
 export const edTxt = (mins: number) => (mins < 2880 ? `${Math.floor(mins / 60)} h` : `${Math.floor(mins / 1440)} días`);
 
+/** Estrategia rápida: una moneda vieja que sube fuerte ahora entra aunque no esté en máximo histórico. */
+export const viejaConImpulso = (m: Mercado) => ESTRATEGIA === "rapida" && m.c1h >= RAPIDA_SUBA_VIEJA && m.c5 > 0;
+
 export function francotirador(_o: Obs, m: Mercado): Resultado {
   if (m.edad == null) return ["espera", "No se conoce la edad"];
-  if (m.edad > EDAD_MAX) {
-    // Regla 2: con más de 6 h solo vale si está haciendo un nuevo máximo histórico
+  if (m.edad > EDAD_MAX && !viejaConImpulso(m)) {
+    // Regla 2: con más de 6 h solo vale si está haciendo un nuevo máximo histórico (en la rápida, también si sube fuerte)
     if (m.ath == null) return ["espera", `Regla 2: tiene ${edTxt(m.edad)}; falta verificar si está en máximo histórico`];
     const abajo = m.ath ? 100 * (1 - m.precio / m.ath) : 100;
     if (abajo > ATH_MARGEN) return ["espera", `Regla 2: tiene ${edTxt(m.edad)} y está ${abajo.toFixed(0)}% debajo de su máximo histórico`];
@@ -37,7 +41,8 @@ export function prefiltro(m: Mercado | null | undefined): string {
   if (m.fdv && m.liq > m.fdv) return "liquidez mayor al valor";
   if (m.vol > VOL_MAX * m.liq) return "volumen inflado";
   if (m.c1h > SUBA_1H_MAX) return "ya subio mucho";
-  if (m.edad > EDAD_MAX && m.c24 <= 0) return "vieja y en baja"; // no puede estar en máximo histórico si baja en 24 h
+  // no puede estar en máximo histórico si baja en 24 h (salvo que en la rápida venga subiendo fuerte ahora)
+  if (m.edad > EDAD_MAX && m.c24 <= 0 && !viejaConImpulso(m)) return "vieja y en baja";
   return "";
 }
 

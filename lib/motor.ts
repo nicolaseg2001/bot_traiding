@@ -244,8 +244,11 @@ export class Motor {
       }
     }
     for (const k of Object.keys(O).filter((k) => !O[k].fin && ahora() - O[k].t > ESPERA_MAX * 60)) {
-      this.ev("DESCARTE", O[k].m ? O[k].m.simbolo : k.slice(0, 6), "FINDER", `${ESPERA_MAX} min en espera sin cumplir las reglas: deja lugar a otra`);
-      this.descartar(k);
+      // No es un veto: sale del radar para dejar lugar, pero se vuelve a mirar en PREFILTRO_REVISAR s (puede cumplir más tarde)
+      this.ev("DESCARTE", O[k].m ? O[k].m.simbolo : k.slice(0, 6), "FINDER",
+        `${ESPERA_MAX} min en espera sin cumplir las reglas: deja lugar a otra y se vuelve a mirar en ${Math.round(PREFILTRO_REVISAR / 60)} min`);
+      delete O[k];
+      this.rechazo[k] = [ahora(), "espera vencida"];
     }
     for (const [mint, links] of nuevas) {
       if (!(mint in O) && !ya.has(mint))
