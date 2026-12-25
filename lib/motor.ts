@@ -3,15 +3,20 @@
 // escanea monedas nuevas, vigila las posiciones abiertas, aplica los pedidos del panel y guarda todo de nuevo.
 import "server-only";
 import { Api } from "./api";
-import { desgloseVenta, equilibrio, ESTAFA, FUN, impulso, prefiltro, ventaNeta } from "./agentes";
+import { desgloseVenta, ESTAFA, FUN, impulso, prefiltro, ventaNeta } from "./agentes";
 import {
-  AGENTES, ATH_POR_ESCANEO, ESTRATEGIA, RAPIDA_MIN, RAPIDA_STOP, RAPIDA_TOMA, RAPIDA_TRAIL, CAPITAL, COMISION, COSTO_RED, costoRed, EDAD_MAX, ESPERA_MAX, FRENO_DIA, FRENO_FACTOR,
-  FRENO_MIEDO, FRENO_SOL_24H, SIN_COMPRAS_MIEDO, HORARIO_CERRADO, LIQ_CAIDA, MAX_ABIERTAS, MAX_ENTRADAS_HORA, MAX_RADAR, MERCADO_S,
-  normalizar, POSICION_PCT, PREFILTRO_REVISAR, RED_CARA, STOP, TOMA_1, TOMA_2, TRAIL, VUELTA_S, ZONA,
+  AGENTES, ATH_POR_ESCANEO, CAPITAL, COMISION, COSTO_RED, costoRed, EDAD_MAX, ESPERA_MAX, ESTRATEGIA, EXAMEN_OBLIGATORIO, EXAMEN_S,
+  FRENO_DIA, FRENO_TOTAL, HORARIO_CERRADO, JUGADAS, MAX_RADAR, MERCADO_S, normalizar, PARTE_HORA, POSICION_PCT, PRECIO_VIEJO_S, PREFILTRO_REVISAR,
+  RED_CARA, REGIMEN_FACTOR, SIN_COMPRAS_MIEDO, VUELTA_S, ZONA,
 } from "./config";
 import { esquema, soltarTurno, sql, tomarTurno } from "./db";
+import { escudo } from "./escudo";
+import { elegir, examinar, firma, labAbrir, labNuevo, labPares, labRevisar } from "./laboratorio";
+import { mandarTelegram } from "./parte";
+import { abrir, salida } from "./posicion";
+import { NOMBRE_REGIMEN, type Regimen } from "./regimen";
 import type {
-  Cadena, Cerrada, Contexto, Cuadre, Estado, EstadoMotor, Evento, Foto, Link, Mercado, Obs, Posicion, Resultado,
+  Cadena, Cerrada, Contexto, Cuadre, Estado, EstadoMotor, Evento, Foto, LabEstado, Link, Mercado, Obs, OpLab, Posicion, Resultado, Veredicto,
 } from "./tipos";
 
 const ahora = () => Date.now() / 1000;
@@ -26,14 +31,14 @@ const local = () => {
   return { dia: `${p.year}-${p.month}-${p.day}`, hora: Number(p.hour) };
 };
 const TIPO_EV: Record<Estado, string> = { ok: "PASA", espera: "ESPERA", veto: "VETO" };
-const RAPIDA = ESTRATEGIA === "rapida";
-/** Stop de la estrategia activa. */
-const STOP_ACTUAL = RAPIDA ? RAPIDA_STOP : STOP;
+/** Jugada con que se compró; las posiciones anteriores al laboratorio usan la estrategia de config. */
+const jugadaDe = (p: Posicion) => (p.jugada && p.jugada in JUGADAS ? p.jugada : ESTRATEGIA);
 
 /** Lo que el motor necesita recordar entre vueltas además del estado principal (antes vivía en memoria). */
 interface Runtime {
   error: string; ultScan: number; ultGuardia: number; ctx: Contexto | null;
   rechazo: Record<string, [number, string]>; pref: Record<string, number>;
+  examen: Veredicto[]; ultExamen: number; bloqueos: Record<string, number>; parte: { t: number; texto: string } | null; parteDia: string;
 }
 
 const nuevo = (): EstadoMotor => ({
@@ -51,16 +56,24 @@ export class Motor {
   cupoAth = 0;
   rechazo: Record<string, [number, string]> = {}; // filtro en origen: monedas que no cumplen (se revisan a los 10 min)
   pref: Record<string, number> = {}; // conteo por motivo
+  lab: LabEstado = labNuevo();
+  examen: Veredicto[] = []; // último examen de cada jugada
+  ultExamen = 0;
+  bloqueos: Record<string, number> = {}; // qué frenó el ESCUDO y cuántas veces, desde el último parte
+  parte: { t: number; texto: string } | null = null;
+  parteDia = "";
+  private pruebasCerradas: OpLab[] = []; // se escriben en la base al guardar
   private eventos: Evento[] = []; // se escriben en la base al guardar
   private puntos: [number, number, number | null][] = [];
 
   /** Lee el estado guardado en Supabase (o arranca uno nuevo). */
   static async cargar(api = new Api()): Promise<Motor> {
     await esquema();
-    const filas = await sql()<{ k: string; v: unknown }[]>`select k, v from kv where k in ('s', 'rt')`;
+    const filas = await sql()<{ k: string; v: unknown }[]>`select k, v from kv where k in ('s', 'rt', 'lab')`;
     const kv = Object.fromEntries(filas.map((f) => [f.k, f.v]));
     const M = new Motor((kv.s as EstadoMotor) ?? null, api);
     Object.assign(M, (kv.rt as Runtime) ?? {});
+    M.lab = (kv.lab as LabEstado) ?? labNuevo();
     return M;
   }
 
@@ -78,6 +91,8 @@ export class Motor {
     S.ag ??= {};
     for (const n of Object.keys(AGENTES)) S.ag[n] ??= { rev: 0, fren: 0, ult: "Todavía sin actividad" };
     S.descartadas ??= [];
+    S.maximo ??= Math.max(CAPITAL, this.total());
+    S.apagado ??= "";
     if (!S.costos) {
       // historial previo: se estima comisión y red (1 venta por operación); el deslizamiento no se guardó
       const k = { com: 0, red: 0, imp: 0 };
@@ -92,7 +107,7 @@ export class Motor {
       S.costos = k;
       S.costos_desde = ahora();
     }
-    for (const p of Object.values(S.pos)) p.stop = STOP_ACTUAL; // las posiciones abiertas también usan el stop actual
+    for (const p of Object.values(S.pos)) p.stop = JUGADAS[jugadaDe(p)].stop; // las posiciones abiertas también usan el stop actual
     for (const [mint, o] of Object.entries(S.obs)) {
       const r = o.res?.FINDER;
       if (o.fin && r && r[0] === "veto" && r[1].startsWith("Regla 1")) o.fin = false; // vetadas por la regla vieja: se revisan de nuevo
@@ -130,19 +145,22 @@ export class Motor {
   /** Escribe en Supabase el estado, los eventos y los puntos del gráfico acumulados en esta vuelta. */
   async persistir() {
     const s = sql();
-    const rt: Runtime = { error: this.error, ultScan: this.ultScan, ultGuardia: this.ultGuardia, ctx: this.ctx, rechazo: this.rechazo, pref: this.pref };
+    const rt: Runtime = { error: this.error, ultScan: this.ultScan, ultGuardia: this.ultGuardia, ctx: this.ctx, rechazo: this.rechazo, pref: this.pref,
+      examen: this.examen, ultExamen: this.ultExamen, bloqueos: this.bloqueos, parte: this.parte, parteDia: this.parteDia };
     await s.begin(async (tx) => {
-      await tx`insert into kv ${tx([{ k: "s", v: tx.json(this.S as never) }, { k: "rt", v: tx.json(rt as never) }])}
+      await tx`insert into kv ${tx([{ k: "s", v: tx.json(this.S as never) }, { k: "rt", v: tx.json(rt as never) }, { k: "lab", v: tx.json(this.lab as never) }])}
                on conflict (k) do update set v = excluded.v`;
       if (this.eventos.length)
         await tx`insert into ev ${tx(this.eventos.map(([t, tipo, sim, agente, txt]) => ({ t, tipo, sim, agente, txt })))}`;
+      if (this.pruebasCerradas.length) await tx`insert into lab ${tx(this.pruebasCerradas as never[])}`;
       if (this.puntos.length) await tx`insert into eq ${tx(this.puntos.map(([t, v, sol]) => ({ t, v, sol })))}`;
     });
     this.eventos = [];
     this.puntos = [];
+    this.pruebasCerradas = [];
   }
 
-  /** Pedidos del panel (pausar, cerrar) que quedaron en cola: se aplican y se borran. */
+  /** Pedidos del panel (pausar, cerrar, rearmar) que quedaron en cola: se aplican y se borran. */
   async aplicarAcciones() {
     const filas = await sql()<{ id: number; a: string; mint: string | null }[]>`delete from acciones returning id, a, mint`;
     for (const f of filas.sort((x, y) => Number(x.id) - Number(y.id))) this.accion(f.a, f.mint);
@@ -162,49 +180,69 @@ export class Motor {
     return this.S.caja + Object.values(this.S.pos).reduce((s, p) => s + this.valor(p), 0);
   }
 
+  /** ESCUDO: motivo por el que ahora no se compra nada, o "". Lo que ya está abierto se sigue vigilando igual. */
   freno() {
-    const t = this.total(), { dia: hoy, hora: h } = local();
-    if (this.S.dia !== hoy) {
-      this.S.dia = hoy;
-      this.S.dia0 = t;
+    const S = this.S, t = this.total(), { dia: hoy, hora: h } = local();
+    if (S.dia !== hoy) {
+      S.dia = hoy;
+      S.dia0 = t;
     }
-    if (t <= this.S.dia0 * (1 - FRENO_DIA)) return `Freno del día: perdió más de ${pct0(FRENO_DIA)} hoy`;
-    const x = this.ctx; // mismo criterio que mercadoMalo(): un dato de más de 1 h no se usa
-    if (x && ahora() - x.t < 3600 && x.miedo < SIN_COMPRAS_MIEDO)
-      return `Miedo extremo (${x.miedo}/100, mínimo ${SIN_COMPRAS_MIEDO}): no compra hasta que el mercado mejore`;
-    if (HORARIO_CERRADO[0] <= h && h < HORARIO_CERRADO[1])
-      return `Fuera de horario: no compra entre las ${HORARIO_CERRADO[0]}:00 y las ${HORARIO_CERRADO[1]}:00`;
-    return this.S.pausa ? "Pausado por vos" : "";
+    S.maximo = Math.max(S.maximo ?? CAPITAL, t);
+    if (!S.apagado && t <= S.maximo * (1 - FRENO_TOTAL)) {
+      S.apagado = `Apagado: el saldo cayó ${pct0(1 - t / S.maximo)} desde su máximo (límite ${pct0(FRENO_TOTAL)}). No compra hasta que lo rearmes`;
+      this.ev("SISTEMA", "", "ESCUDO", S.apagado);
+    }
+    if (S.apagado) return S.apagado;
+    if (t <= S.dia0 * (1 - FRENO_DIA)) return `Freno del día: perdió ${pct0(FRENO_DIA)} o más hoy`;
+    const r = this.regimen();
+    if (!r) return "Sin datos del mercado: no compra a ciegas";
+    if (!REGIMEN_FACTOR[r]) return `Mercado en ${NOMBRE_REGIMEN[r]} (${this.ctx!.motivo}): no compra`;
+    if (this.ctx!.miedo < SIN_COMPRAS_MIEDO)
+      return `Miedo extremo (${this.ctx!.miedo}/100, mínimo ${SIN_COMPRAS_MIEDO}): no compra hasta que el mercado mejore`;
+    if (this.cerrado(h)) return `Fuera de horario: no compra entre las ${HORARIO_CERRADO[0]}:00 y las ${HORARIO_CERRADO[1]}:00`;
+    return S.pausa ? "Pausado por vos" : "";
   }
 
-  mercadoMalo() {
-    const x = this.ctx; // si el dato tiene más de 1 h (la fuente falló), no se usa
-    if (x && ahora() - x.t < 3600) {
-      if (x.sol24 <= FRENO_SOL_24H)
-        return `Freno de mercado: SOL ${x.sol24 >= 0 ? "+" : ""}${x.sol24.toFixed(1)}% en 24 h (límite ${FRENO_SOL_24H}%)`;
-      if (x.miedo < FRENO_MIEDO) return `Freno de mercado: miedo extremo (${x.miedo}/100, mínimo ${FRENO_MIEDO})`;
-    }
-    return "";
+  cerrado(h = local().hora) {
+    return HORARIO_CERRADO[0] <= h && h < HORARIO_CERRADO[1];
+  }
+
+  /** VIGÍA: régimen actual, o null si el dato tiene más de 1 h (la fuente falló). */
+  regimen(): Regimen | null {
+    const x = this.ctx;
+    return x?.regimen && ahora() - x.t < 3600 ? x.regimen : null;
+  }
+
+  /** ESTRATEGA: con qué jugada se compra ahora (null = con ninguna) y por qué. */
+  plan(): { jugada: string | null; motivo: string } {
+    if (!EXAMEN_OBLIGATORIO) return { jugada: ESTRATEGIA, motivo: "examen desactivado en config: usa la estrategia fija" };
+    const r = this.regimen();
+    return r ? elegir(this.examen, r) : { jugada: null, motivo: "sin datos del mercado" };
+  }
+
+  /** Tamaño de una compra ahora, en dólares. */
+  tamano(r: Regimen | null = this.regimen()) {
+    return Math.round(this.total() * POSICION_PCT * ((r && REGIMEN_FACTOR[r]) || 0.5) * 100) / 100;
   }
 
   aviso() {
-    const f = this.freno();
-    let m = f ? "" : this.mercadoMalo(); // si no compra, no tiene sentido avisar a qué tamaño compraría
-    if (m) m += `: compra a ${pct0(FRENO_FACTOR)} del tamaño (${pct0(POSICION_PCT * FRENO_FACTOR)} del libro)`;
-    return [f, m].filter(Boolean).join(" · ");
+    const f = this.freno(), r = this.regimen(), pl = this.plan();
+    const chico = !f && pl.jugada && r && REGIMEN_FACTOR[r] < 1 ? `Mercado ${NOMBRE_REGIMEN[r]} (${this.ctx!.motivo}): compra a ${pct0(REGIMEN_FACTOR[r])} del tamaño` : "";
+    return [f, pl.jugada ? "" : `No compra: ${pl.motivo}`, chico].filter(Boolean).join(" · ");
   }
 
   // --- escaneo ---
   async escanear() {
     let fallas = 0;
     this.cupoAth = ATH_POR_ESCANEO;
-    if (!this.ctx || ahora() - this.ctx.t > MERCADO_S) {
+    if (!this.ctx?.regimen || ahora() - this.ctx.t > MERCADO_S) {
       try {
-        const antes = this.mercadoMalo();
+        const antes = this.ctx?.regimen;
         this.ctx = await this.api.general();
-        const ya = this.mercadoMalo();
-        if (Boolean(ya) !== Boolean(antes))
-          this.ev("SISTEMA", "", "", ya ? ya + `: compra a ${pct0(FRENO_FACTOR)} del tamaño` : "Se levantó el freno de mercado: vuelve al tamaño normal");
+        const r = this.ctx.regimen!;
+        this.S.ag.VIGIA.rev++;
+        if (!REGIMEN_FACTOR[r]) this.S.ag.VIGIA.fren++;
+        if (r !== antes) this.ev("SISTEMA", "", "VIGIA", `Régimen ${NOMBRE_REGIMEN[r]}: ${this.ctx.motivo}. Tamaño de compra ${pct0(REGIMEN_FACTOR[r])}`);
       } catch {
         // sin dato nuevo se sigue con el último (vale 1 h)
       }
@@ -331,34 +369,83 @@ export class Motor {
     o.res = Object.fromEntries(Object.entries(res).map(([k, v]) => [k, [...v] as Resultado]));
     if (Object.values(res).some((v) => v[0] === "veto")) return this.descartar(mint);
     if (res.JUDGE?.[0] !== "ok") return;
-    // Estrategia rápida: además de pasar las reglas, el precio tiene que venir subiendo (se sigue mirando en cada escaneo)
-    if (RAPIDA && impulso(o, m)) return;
-    this.comprar(mint, m, res.JUDGE[1]);
+    // Las jugadas con impulso, además de pasar las reglas, piden que el precio venga subiendo (se sigue mirando en cada escaneo)
+    const conImpulso = !impulso(o, m);
+    this.probar(mint, m, conImpulso);
+    const pl = this.plan();
+    if (!pl.jugada || (JUGADAS[pl.jugada].impulso && !conImpulso)) return;
+    this.comprar(mint, m, res.JUDGE[1], pl.jugada);
   }
 
-  comprar(mint: string, m: Mercado, riesgo: string) {
-    const S = this.S;
-    const pct = POSICION_PCT * (this.mercadoMalo() ? FRENO_FACTOR : 1);
-    const usd = Math.round(this.total() * pct * 100) / 100;
-    const t = ahora();
+  /** LAB: prueba la moneda aprobada con todas las jugadas, en el mismo horario que el libro y sin tocar el saldo. */
+  probar(mint: string, m: Mercado, conImpulso: boolean) {
+    const r = this.regimen();
+    if (!r || this.cerrado() || ahora() - (m.leido ?? 0) > PRECIO_VIEJO_S) return; // mismas condiciones que el libro
+    const n = labAbrir(this.lab, mint, m, this.tamano(r), conImpulso, r, this.S.sol, ahora());
+    if (!n) return;
+    this.S.ag.LAB.rev += n;
+    this.S.ag.LAB.ult = `${m.simbolo}: ${n} prueba(s) abierta(s)`;
+  }
+
+  /** LAB: compara precios de las pruebas abiertas. Va aparte: si falla, no afecta al libro. */
+  async vigilarLab() {
+    const pares = labPares(this.lab), ks = Object.keys(pares);
+    if (!ks.length) return;
+    const leidos = await this.api.mercados(ks, pares);
+    const ms: Record<string, Mercado | null> = {};
+    const t0 = ahora();
+    let dudas = 5; // consultas de a una para confirmar que una moneda desapareció (y no más de 10 s en total)
+    for (const k of ks) {
+      if (leidos[k]) ms[k] = leidos[k];
+      else if (dudas-- > 0 && ahora() - t0 < 10)
+        try {
+          ms[k] = await this.api.mercado(k, pares[k]);
+        } catch {
+          /* error de red: se mira en la próxima vuelta */
+        }
+    }
+    for (const x of labRevisar(this.lab, ms, this.S.sol, ahora())) {
+      this.pruebasCerradas.push(x);
+      this.S.ag.LAB.ult = `${x.sim}: ${x.jugada} ${x.pct >= 0 ? "+" : ""}${x.pct.toFixed(1)}% neto`;
+    }
+  }
+
+  /** LAB: corrige el examen de cada jugada con las pruebas cerradas de su versión actual. */
+  corregir(ops: OpLab[]) {
+    const antes = Object.fromEntries(this.examen.map((v) => [v.jugada, v.aprobada]));
+    this.examen = Object.keys(JUGADAS).map((j) => examinar(j, ops));
+    this.ultExamen = ahora();
+    for (const v of this.examen)
+      if (v.aprobada !== Boolean(antes[v.jugada])) this.ev("SISTEMA", "", "ESTRATEGA", `Jugada ${v.jugada} ${v.aprobada ? "APROBADA" : "reprobada"}: ${v.motivo}`);
+    const a = this.S.ag.ESTRATEGA, pl = this.plan();
+    a.rev++;
+    if (!pl.jugada) a.fren++;
+    a.ult = pl.jugada ? `Usa ${pl.jugada}` : pl.motivo;
+  }
+
+  comprar(mint: string, m: Mercado, riesgo: string, jugada: string) {
+    const S = this.S, t = ahora(), usd = this.tamano();
     S.entradas = S.entradas.filter((x) => x > t - 3600);
-    if (mint in S.pos || this.freno() || Object.keys(S.pos).length >= MAX_ABIERTAS) return;
-    if (S.entradas.length >= MAX_ENTRADAS_HORA) return;
-    if (S.caja < usd) return;
-    const cr = costoRed(mint);
-    const neto = (usd - cr) * (1 - COMISION), r = m.liq / 2;
+    const no = escudo({
+      mint, m, usd, stop: JUGADAS[jugada].stop, ahora: t, freno: this.freno(), total: this.total(), caja: S.caja,
+      abiertas: Object.keys(S.pos), entradasHora: S.entradas.length,
+    });
+    S.ag.ESCUDO.rev++;
+    if (no) {
+      S.ag.ESCUDO.fren++;
+      S.ag.ESCUDO.ult = `${m.simbolo}: ${no}`;
+      this.bloqueos[no] = (this.bloqueos[no] ?? 0) + 1;
+      return;
+    }
+    const { p, com, red, imp } = abrir(mint, m, usd, jugada, riesgo, t);
     S.caja -= usd;
-    this.gasto((usd - cr) * COMISION, cr, (neto * neto) / (r + neto));
-    const sim = (m.red || "solana") === "solana" ? m.simbolo : `${m.simbolo} (${m.red})`;
-    S.pos[mint] = {
-      mint, sim, costo_red: cr, url: m.url, par: m.par, usd, tokens: ((neto / m.precio) * r) / (r + neto),
-      entrada: m.precio, precio: m.precio, liq: m.liq, liq0: m.liq, pico: m.precio, t: ahora(),
-      stop: STOP_ACTUAL, vendido: 0, cobrado: 0, faltas: 0, riesgo, h5: [], cerrar: false,
-    };
+    this.gasto(com, red, imp);
+    S.pos[mint] = p;
     S.entradas.push(t);
-    S.obs[mint].fin = true;
-    this.ev("COMPRA", sim, "STAGER",
-      `${RAPIDA ? "Rápida: entra con el precio en suba. " : ""}Entrada $${usd.toFixed(2)}; stop ${STOP_ACTUAL}%; tamaño ${pct0(pct)} del libro${pct < POSICION_PCT ? " (mercado malo)" : ""}. ${riesgo}`);
+    if (S.obs[mint]) S.obs[mint].fin = true;
+    const r = this.regimen();
+    this.ev("COMPRA", p.sim, "STAGER",
+      `Jugada ${jugada}, mercado ${r ? NOMBRE_REGIMEN[r] : "sin datos"}. Entrada $${usd.toFixed(2)}; stop ${p.stop}%. ${riesgo}`);
     this.guardar();
   }
 
@@ -409,44 +496,19 @@ export class Motor {
     if (p.sin_ops) return; // no se simulan ventas ni stops a un precio que nadie paga
     p.pico = Math.max(p.pico, m.precio);
     p.h5 = [...p.h5.filter((x) => x[0] > t - 300), [t, m.precio]];
-    const pct = (p.precio / p.entrada - 1) * 100;
     if (p.cerrar) return this.cerrar(mint, "Cierre manual");
-    // Retiro de liquidez (rug): el precio deja de significar algo, hay que salir con lo que quede
-    if (p.liq < p.liq0 * (1 - LIQ_CAIDA / 100))
-      return this.cerrar(mint, `La liquidez cayó ${(100 * (1 - p.liq / p.liq0)).toFixed(0)}% desde la compra: posible retiro del creador`);
-    if (pct <= p.stop) return this.cerrar(mint, `Límite de pérdida (${pct.toFixed(0)}%); stop fijo`);
-    if (RAPIDA) return this.salidaRapida(mint, p, pct, t);
-    const venderParte = (vendido: number, etiqueta: string) => {
-      const [v, ...k] = desgloseVenta(p.tokens / 2, p.precio, p.liq, p.costo_red ?? COSTO_RED);
-      this.gasto(k[0], k[1], k[2]);
-      p.tokens /= 2;
-      p.vendido = Math.max(p.vendido, vendido);
-      p.cobrado += v;
-      this.S.caja += v;
-      this.ev("VENTA", p.sim, "CLOSER", `Vendió ${etiqueta} con el precio +${pct.toFixed(0)}%: cobró $${v.toFixed(2)}`);
-      this.guardar();
-    };
-    if (pct >= TOMA_1 && p.vendido < 50) venderParte(50, "50%");
-    if (TOMA_2 && pct >= TOMA_2 && p.vendido >= 50 && p.vendido < 75) venderParte(75, "25%");
-    if (p.vendido >= 50 && p.precio < p.pico * (1 - TRAIL / 100)) return this.cerrar(mint, `Cayó ${TRAIL}% desde el máximo`);
-  }
-
-  /** Estrategia rápida: compara el precio en cada vuelta y sale entero, sin ventas parciales.
-   *  - Desde +RAPIDA_TOMA%: sigue al máximo y vende si cae RAPIDA_TRAIL% desde ahí (nunca debajo del equilibrio).
-   *  - Si llegó a la mitad de la toma y vuelve al equilibrio: vende sin perder en vez de esperar al stop.
-   *  - A los RAPIDA_MIN minutos vende igual: la plata quieta no rinde. */
-  salidaRapida(mint: string, p: Posicion, pct: number, t: number) {
-    const eq = equilibrio(p.usd, p.tokens, p.entrada, p.costo_red ?? COSTO_RED);
-    const max = (p.pico / p.entrada - 1) * 100;
-    const piso = eq + 1; // 1 punto arriba del equilibrio para cubrir el deslizamiento de la venta
-    if (max >= RAPIDA_TOMA) {
-      const sigue = Math.max(piso, ((p.pico * (1 - RAPIDA_TRAIL / 100)) / p.entrada - 1) * 100);
-      if (pct <= sigue) return this.cerrar(mint, `Aseguró ganancia: llegó a +${max.toFixed(0)}% y bajó a +${pct.toFixed(0)}%`);
-    } else if (max >= RAPIDA_TOMA / 2 && pct <= piso) {
-      return this.cerrar(mint, `Llegó a +${max.toFixed(0)}% y volvió al equilibrio: sale sin perder`);
-    }
-    if ((t - p.t) / 60 >= RAPIDA_MIN)
-      return this.cerrar(mint, `${RAPIDA_MIN} min sin despegar (${pct >= 0 ? "+" : ""}${pct.toFixed(0)}%): libera la plata`);
+    const q = salida(p, JUGADAS[jugadaDe(p)], t);
+    if (!q) return;
+    if (q.cerrar) return this.cerrar(mint, q.motivo);
+    // Jugada paciente: vende la mitad y deja correr el resto
+    const [v, ...k] = desgloseVenta(p.tokens / 2, p.precio, p.liq, p.costo_red ?? COSTO_RED);
+    this.gasto(k[0], k[1], k[2]);
+    p.tokens /= 2;
+    p.vendido = 50;
+    p.cobrado += v;
+    this.S.caja += v;
+    this.ev("VENTA", p.sim, "CLOSER", `Vendió 50% con el precio +${q.pct.toFixed(0)}%: cobró $${v.toFixed(2)}`);
+    this.guardar();
   }
 
   cerrar(mint: string, motivo: string) {
@@ -461,7 +523,7 @@ export class Motor {
     const g = p.cobrado + v - p.usd;
     this.S.cerradas.push({
       mint, sim: p.sim, url: p.url, abierta: p.t, cerrada: ahora(), usd: p.usd, cobrado: p.cobrado + v,
-      ganancia: g, pct: (100 * g) / p.usd, motivo, riesgo: p.riesgo,
+      ganancia: g, pct: (100 * g) / p.usd, motivo, riesgo: p.riesgo, jugada: jugadaDe(p),
     });
     this.S.ag.CLOSER.fren++;
     this.ev("VENTA", p.sim, "CLOSER", `${motivo}. Resultado $${g >= 0 ? "+" : ""}${g.toFixed(2)}`);
@@ -472,6 +534,11 @@ export class Motor {
     if (a === "pausa") {
       this.S.pausa = !this.S.pausa;
       this.ev("SISTEMA", "", "", this.S.pausa ? "Compras pausadas" : "Compras reanudadas");
+    }
+    if (a === "rearmar" && this.S.apagado) {
+      this.S.apagado = "";
+      this.S.maximo = this.total(); // el freno total vuelve a medirse desde el saldo de ahora
+      this.ev("SISTEMA", "", "ESCUDO", "Compras rearmadas por vos: el freno total se mide desde el saldo actual");
     }
     if (a === "cerrar" && typeof mint === "string" && mint in this.S.pos) this.S.pos[mint].cerrar = true;
     this.guardar();
@@ -496,7 +563,7 @@ export class Motor {
   }
 
   async foto(): Promise<Foto> {
-    const S = this.S, c = S.cerradas, s = sql();
+    const S = this.S, c = S.cerradas, s = sql(), pl = this.plan();
     // Hasta ~400 puntos del gráfico (salteando parejo) más el último, calculado en la base para no traer miles de filas.
     const [eq, ev] = await Promise.all([
       s<{ t: number; v: number; sol: number | null }[]>`
@@ -515,8 +582,42 @@ export class Motor {
       cerradas: [...c].reverse().slice(0, 200), n: c.length, descartadas: S.descartadas.length,
       gan: c.filter((x) => x.ganancia > 0).length, fees: { com: COMISION, red: COSTO_RED },
       radar: Object.entries(S.obs).map(([k, o]) => ({ mint: k, res: o.res, m: o.m, c: o.c, fin: o.fin, t: o.t })),
+      equipo: {
+        examen: this.examen, abiertas: Object.keys(this.lab.pruebas).length, jugada: pl.jugada, motivo: pl.motivo, obligatorio: EXAMEN_OBLIGATORIO,
+        apagado: S.apagado ?? "", parte: this.parte,
+      },
       ev: ev.map((r) => [r.t, r.tipo, r.sim, r.agente, r.txt] as Evento),
     };
+  }
+
+  /** COORDINADOR: el parte del día. Una vez por día, desde PARTE_HORA. Devuelve true si armó uno nuevo. */
+  armarParte(): boolean {
+    const { dia, hora } = local();
+    if (this.parteDia === dia || hora < PARTE_HORA) return false;
+    const S = this.S, t = ahora(), desde = this.parte?.t ?? t - 86400;
+    const d = (x: number) => `${x < 0 ? "-" : "+"}$${Math.abs(x).toFixed(2)}`;
+    const r = this.regimen(), pl = this.plan(), tot = this.total(), P = Object.values(S.pos);
+    const C = S.cerradas.filter((x) => x.cerrada > desde), bl = Object.entries(this.bloqueos).sort((a, b) => b[1] - a[1]);
+    const decidir = S.apagado ? "¿Rearmo las compras? El Escudo las apagó; el botón está en el panel."
+      : S.pausa ? "Las compras están en pausa. ¿Las reanudás desde el panel?" : "Ninguna por hoy.";
+    this.parte = {
+      t,
+      texto: [
+        `Mesa de agentes (SIMULADO) · ${dia}`,
+        `Mercado: ${r ? `${NOMBRE_REGIMEN[r]} (${this.ctx!.motivo})` : "sin datos"}`,
+        `Saldo: $${tot.toFixed(2)} (${d(tot - CAPITAL)} desde el inicio)`,
+        `Desde el último parte: ${C.length} cerradas, resultado ${d(C.reduce((s, x) => s + x.ganancia, 0))}`,
+        P.length ? `Abiertas: ${P.map((p) => `${p.sim} ${d(p.cobrado + this.valor(p) - p.usd)}`).join(", ")}` : "Abiertas: ninguna",
+        `Estratega: ${pl.jugada ? `usa ${pl.jugada}` : `no compra; ${pl.motivo}`}`,
+        `Laboratorio: ${Object.keys(this.lab.pruebas).length} pruebas abiertas; ${this.examen.map((v) => `${v.jugada} ${v.n} cerradas (${v.media >= 0 ? "+" : ""}${v.media.toFixed(1)}% c/u)`).join(", ") || "sin cerradas"}`,
+        `Escudo frenó: ${bl.length ? bl.slice(0, 3).map(([k, n]) => `${k} (${n})`).join("; ") : "nada"}`,
+        this.error ? `Error: ${this.error}` : "",
+        `Decisión que necesito de vos: ${decidir}`,
+      ].filter(Boolean).join("\n"),
+    };
+    this.parteDia = dia;
+    this.bloqueos = {};
+    return true;
   }
 }
 
@@ -529,14 +630,26 @@ export async function vuelta(): Promise<{ ok: boolean; motivo: string; ms: numbe
     const M = await Motor.cargar();
     await M.aplicarAcciones();
     const hacer: Promise<void>[] = [M.vigilar()];
+    const lab = M.vigilarLab().catch(() => {}); // el laboratorio nunca frena al libro
     // El escaneo va cada VUELTA_S; si el cron llega un poco antes de tiempo se espera a la próxima.
     if (ahora() - M.ultScan >= VUELTA_S - 3) hacer.push(M.escanear());
     for (const r of await Promise.allSettled(hacer))
       if (r.status === "rejected") M.error = `Error interno: ${nombre(r.reason)}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`;
+    await lab;
+    if (ahora() - M.ultExamen > EXAMEN_S) {
+      const ops = await sql()<OpLab[]>`select t0, t1, jugada, firma, regimen, mint, sim, usd, pct, sol0, sol1, motivo from lab
+        where firma in ${sql()(Object.keys(JUGADAS).map(firma))} order by t1 desc limit 6000`;
+      M.corregir([...ops]);
+    }
     // Segunda pasada de la guardia si el escaneo tardó: las posiciones abiertas no quedan 20 s sin mirar.
     if (Object.keys(M.S.pos).length && ahora() - M.ultGuardia >= 5) await M.vigilar().catch(() => {});
     await M.aplicarAcciones(); // lo que se pidió desde el panel mientras corría la vuelta
+    M.freno(); // aunque no haya compras, el día nuevo y el apagado por caída se registran en cada vuelta
+    const parte = M.armarParte();
     await M.persistir();
+    // Se manda después de guardar: si algo falla se pierde un mensaje, pero nunca se repite cada 20 s
+    const falla = parte ? await mandarTelegram(M.parte!.texto) : "";
+    if (falla) console.warn("Parte del día:", falla);
     return { ok: true, motivo: "vuelta completa", ms: Date.now() - t0 };
   } finally {
     await soltarTurno();

@@ -12,3 +12,4 @@ simulador.log
 .env*
 !.env.example
 .vercel
+reportes/turno-noche.log

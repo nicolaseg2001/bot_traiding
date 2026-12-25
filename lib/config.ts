@@ -25,7 +25,9 @@ export const MAX_RADAR = 120; // monedas vigiladas a la vez
 export const COMISION = 0.01; // 1% por compra y 1% por venta (supuesto: pozo + deslizamiento)
 export const COSTO_RED = 0.02; // dólares fijos por cada orden en Solana (supuesto)
 export const RED_CARA = 0.05; // no opera en una red cuya orden cuesta más del 5% de la compra
-export const FRENO_DIA = 0.1; // si cae esto, no compra más hasta mañana
+export const FRENO_DIA = 0.03; // ESCUDO: si en el día pierde 3%, no compra más hasta mañana
+export const FRENO_TOTAL = 0.15; // ESCUDO: si cae 15% desde el saldo máximo se apagan las compras hasta que vos las rearmes en el panel
+export const PRECIO_VIEJO_S = 30; // ESCUDO: no compra con un precio leído hace más de estos segundos
 export const EDAD_MIN = 0;
 export const EDAD_MAX = 6 * 60; // minutos: con más de 6 h solo entra si está en máximo histórico
 export const ATH_MARGEN = 3; // % debajo del máximo histórico que todavía cuenta como "en máximo"
@@ -37,23 +39,53 @@ export const DEV_MAX = 5; // % máximo del creador
 export const LIQ_CAIDA = 40; // si la liquidez cae este % desde la compra, vende todo
 export const STOP = -35; // stop % (estrategia paciente)
 export const TOMA_1 = 100; // vende 50% en TOMA_1 (recupera lo invertido)
-export const TOMA_2: number | null = null; // null = sin segunda venta
 export const TRAIL = 35; // el resto corre sin techo hasta caer TRAIL% desde el máximo
 export const LP_MIN = 90; // % mínimo de liquidez bloqueada o quemada
 export const INSIDERS_MAX = 20; // % máximo en billeteras vinculadas entre sí
 export const VOL_MAX = 3; // Regla 7: volumen de 1 h mayor a 3 veces la liquidez = compras y ventas falsas
 export const SUBA_1H_MAX = 100; // Regla 7: ya subió más de 100% en 1 h = se llega tarde
-export const FRENO_SOL_24H = -5; // freno de mercado: si SOL cayó más de 5% en 24 h compra a menor tamaño
-export const FRENO_MIEDO = 20; // freno de mercado: con miedo debajo de 20 compra a menor tamaño
+export const FRENO_SOL_24H = -5; // si SOL cayó más de 5% en 24 h, el régimen es "nervioso"
+export const FRENO_MIEDO = 20; // con miedo debajo de 20, el régimen es "nervioso"
 export const SIN_COMPRAS_MIEDO = 0; // con miedo debajo de esto no compra nada (0 = desactivado: con miedo compra a menor tamaño por FRENO_MIEDO). Gana sobre FRENO_MIEDO
+/** VIGÍA: qué tan grande compra según el régimen del mercado (1 = tamaño normal, 0 = no compra).
+ *  El régimen sale de SOL (velas diarias de Coinbase + variación de 24 h) y del índice de miedo. */
+export const REGIMEN_FACTOR = { calma: 1, lateral: 1, nervioso: 0.5, caida_libre: 0 };
+export const CAIDA_24H = -12; // SOL cae esto en 24 h = caída libre
+export const CAIDA_7D = -25; // SOL está esto debajo de su máximo de 7 días = caída libre
+export const VOL_NERVIOSA = 6; // movimiento diario típico de SOL (desvío de 7 días, en %) desde el que el mercado está nervioso
+export const BANDA_LATERAL = 5; // SOL a menos de este % de su promedio de 20 días = lateral
 export const PREFILTRO_REVISAR = 600; // una moneda que no cumple se vuelve a mirar a los 10 min
-export const FRENO_FACTOR = 0.5; // con mercado malo compra a la mitad del tamaño
 export const MERCADO_S = 600; // cada cuántos segundos se consulta el estado general del mercado
 export const PUERTO = 8777;
 /** Zona horaria para el horario cerrado, el freno del día y el CSV (el servidor de Vercel está en UTC). */
 export const ZONA = process.env.ZONA_HORARIA || "America/Argentina/Buenos_Aires";
 /** Cada cuánto Supabase despierta al motor (pg_cron). Una vuelta = escaneo + guardia de posiciones. */
 export const VUELTA_S = 20;
+
+/** JUGADAS: maneras de operar que compiten en el laboratorio. Cambiar un número acá empieza su examen de cero:
+ *  los resultados viejos no cuentan para la versión nueva (si no, sería elegir números mirando las respuestas).
+ *  tipo "rapida" = sale entera; "paciente" = vende la mitad en `toma` y el resto sigue con `trail`. */
+export interface Jugada { tipo: "rapida" | "paciente"; stop: number; toma: number; trail: number; minutos: number | null; impulso: boolean }
+export const JUGADAS: Record<string, Jugada> = {
+  rapida: { tipo: "rapida", stop: RAPIDA_STOP, toma: RAPIDA_TOMA, trail: RAPIDA_TRAIL, minutos: RAPIDA_MIN, impulso: true },
+  // hipótesis: objetivo grande para que los costos pesen menos. Sin pedir impulso, que aparece cerca de una vez por día y demoraría meses el examen
+  amplia: { tipo: "rapida", stop: -12, toma: 30, trail: 10, minutos: 60, impulso: false },
+  paciente: { tipo: "paciente", stop: STOP, toma: TOMA_1, trail: TRAIL, minutos: null, impulso: false },
+};
+/** EXAMEN: true = el libro de $100 solo compra con una jugada aprobada; mientras tanto el laboratorio las prueba todas sin tocar el saldo.
+ *  false = compra siempre con ESTRATEGIA, como antes. */
+export const EXAMEN_OBLIGATORIO: boolean = true;
+export const EXAMEN_MIN_OPS = 100; // operaciones mínimas de una jugada para rendir
+export const EXAMEN_MIN_REGIMEN = 30; // y mínimo en el régimen actual para poder usarla
+export const EXAMEN_PERIODOS = 4; // tramos de tiempo en que se parte el examen
+export const EXAMEN_PERIODOS_OK = 3; // en cuántos tramos tiene que ganar plata y además ganarle a tener SOL
+export const EXAMEN_SIN_MEJORES = 3; // tiene que seguir ganando aunque se borren sus 3 mejores operaciones (anti suerte)
+export const EXAMEN_S = 1800; // cada cuántos segundos se vuelve a corregir
+export const LAB_MAX = 150; // pruebas abiertas a la vez
+export const LAB_MAX_H = 72; // una prueba se cierra a precio de mercado a las 72 h
+export const LAB_REPETIR_H = 24; // la misma moneda no se vuelve a probar con la misma jugada antes de esto
+/** Hora local (ZONA) del parte del día. Va al panel y, si cargaste TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID, a Telegram. */
+export const PARTE_HORA = 9;
 
 /** Cuenta real de fomo, solo lectura, a través de fomoapi.io (variables FOMOAPI_KEY y FOMO_USUARIO).
  *  La clave gratis trae 250.000 créditos por mes y cada lectura cuesta 250 (unas 1.000 lecturas).
@@ -104,11 +136,13 @@ export const partes = (k: string): [string, string] => {
 export const costoRed = (k: string) => (REDES[partes(k)[0]] ?? [0, 0, COSTO_RED])[2] as number;
 
 export const AGENTES: Record<string, string> = {
+  VIGIA: "Mira SOL y el miedo del mercado y dice el régimen: calma, lateral, nervioso o caída libre",
   FINDER: "Escanea pares nuevos y aplica las reglas 1, 2 y 7",
   AUDITOR: "Revisa contrato y tenedores (RugCheck en Solana, GoPlus en las otras redes) y aplica las reglas 3 a 6",
   JUDGE: "Puntúa sobrevivientes y exige 80 o más",
-  STAGER: `Calcula el ${Math.round(POSICION_PCT * 100)}% del libro y fija el stop antes de entrar`,
-  CLOSER: ESTRATEGIA === "rapida"
-    ? `Compara el precio en cada vuelta: corta en ${RAPIDA_STOP}%, asegura ganancia desde +${RAPIDA_TOMA}% y no pasa los ${RAPIDA_MIN} min`
-    : "Vigila salidas, stops y transferencia del creador",
+  LAB: "Prueba todas las jugadas con precios reales y costos, sin tocar el saldo, y les toma examen",
+  ESTRATEGA: "Elige la jugada aprobada para el régimen actual; si no hay ninguna, no se compra",
+  ESCUDO: "Revisa cada orden antes de comprar: apagado, pérdida del día, tamaño, stop, precio viejo y duplicados",
+  STAGER: `Ejecuta la compra simulada (${Math.round(POSICION_PCT * 100)}% del libro) solo si el Escudo la aprobó`,
+  CLOSER: "Vigila las posiciones abiertas y vende según la jugada con que se compró",
 };

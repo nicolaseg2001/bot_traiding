@@ -10,7 +10,11 @@
     "typecheck": "tsc --noEmit",
     "motor": "node --env-file-if-exists=.env.local scripts/motor-local.mjs",
     "migrar": "node --env-file-if-exists=.env.local scripts/migrar-sqlite.mjs",
-    "cron": "node --env-file-if-exists=.env.local scripts/programar-cron.mjs"
+    "cron": "node --env-file-if-exists=.env.local scripts/programar-cron.mjs",
+    "pruebas": "node --experimental-transform-types --no-warnings --import ./scripts/ts.mjs scripts/pruebas.ts",
+    "examen": "node --experimental-transform-types --no-warnings --import ./scripts/ts.mjs scripts/examen.ts",
+    "informe": "node --env-file-if-exists=.env.local scripts/informe.mjs",
+    "noche": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/turno-noche.ps1"
   },
   "engines": {
     "node": ">=22.13"

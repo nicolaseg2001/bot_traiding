@@ -5,7 +5,7 @@ import type { Cerrada } from "@/lib/tipos";
 
 export const dynamic = "force-dynamic";
 
-const COLS: (keyof Cerrada)[] = ["sim", "mint", "abierta", "cerrada", "usd", "cobrado", "ganancia", "pct", "motivo", "riesgo"];
+const COLS: (keyof Cerrada)[] = ["sim", "mint", "abierta", "cerrada", "usd", "cobrado", "ganancia", "pct", "motivo", "riesgo", "jugada"];
 
 /** Evita que un nombre de moneda se ejecute como fórmula en Excel. */
 const celda = (x: unknown) => (typeof x === "string" && /^[=+\-@\t\r]/.test(x) ? "'" + x : x);

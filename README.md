@@ -20,6 +20,25 @@ Simulador de trading de memecoins (Solana y redes tipo Ethereum). **Solo simulad
 
 Desde ahí, cada `git push` a `main` se publica solo.
 
+## El equipo
+
+El motor corre solo las 24 h. Vos hablás con el **coordinador**: `claude --agent coordinador` en esta carpeta.
+
+| Agente | Único trabajo | En el motor | Para preguntarle |
+|---|---|---|---|
+| Vigía | Dice el régimen: calma, lateral, nervioso o caída libre | `lib/regimen.ts`, cada 10 min | `.claude/agents/vigia.md` |
+| Laboratorio | Prueba las jugadas en la sombra, con precios reales y costos | `lib/laboratorio.ts`, cada vuelta | `.claude/agents/laboratorio.md` |
+| Estratega | Elige la jugada aprobada para el régimen, o ninguna | `elegir()`, antes de cada compra | `.claude/agents/estratega.md` |
+| Escudo | Revisa cada orden; corta el día en -3% y apaga todo en -15% | `lib/escudo.ts` y `freno()` | `.claude/agents/escudo.md` |
+| Diario | Registra cada decisión con su motivo y resultado | tablas `ev` y `lab` | `.claude/agents/diario.md` |
+| Coordinador | Un parte por día, a las 9 | `armarParte()`, panel y Telegram | `.claude/agents/coordinador.md` |
+
+**Examen.** El libro de $100 no compra hasta que una jugada apruebe: 100 pruebas, ganar después de costos, ganarle a tener SOL con menos caída, en 3 de 4 períodos y sin depender de sus 3 mejores operaciones. Además necesita 30 pruebas con ganancia en el régimen actual. Para volver a comprar sin examen: `EXAMEN_OBLIGATORIO = false` en `lib/config.ts`.
+
+**Telegram** (opcional): cargá `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en Vercel. Solo manda el parte, no acepta órdenes.
+
+**Turno noche** (opcional): `npm run noche -- -Programar` hace que Claude revise todo a las 02:00 y deje propuestas en `reportes/mejoras.md`. No aplica nada. Usa tu cuenta de Claude y la PC tiene que estar prendida.
+
 ## Desarrollar en tu PC
 
 ```bash
@@ -35,6 +54,8 @@ Ojo: `.env.local` apunta a la misma base que producción. El motor de tu PC y el
 | Archivo | Qué hace |
 |---|---|
 | `lib/config.ts` | **Todos los ajustes**: capital, tamaño de posición, stops, reglas, redes, zona horaria |
+| `lib/regimen.ts`, `lib/laboratorio.ts`, `lib/escudo.ts`, `lib/posicion.ts`, `lib/parte.ts` | El equipo: régimen, pruebas y examen, control de órdenes, entrar y salir, Telegram |
+| `reportes/` | Examen del régimen, revisión final y propuestas del turno noche |
 | `lib/agentes.ts` | Reglas de cada agente (FINDER, AUDITOR, JUDGE) y cálculo de ventas |
 | `lib/motor.ts` | Motor: escaneo, guardia, compras, ventas, cuadre; `vuelta()` y `pedir()` |
 | `lib/api.ts` | Datos públicos (DexScreener, GeckoTerminal, RugCheck, GoPlus, CoinGecko) |
@@ -56,4 +77,8 @@ Ojo: `.env.local` apunta a la misma base que producción. El motor de tu PC y el
 | `npm run cron -- URL` | Supabase empieza a llamar al motor cada 20 s |
 | `npm run cron -- --quitar` | Apaga el motor (el panel sigue andando) |
 | `npm run migrar` | Copia `simulador.db` a Supabase (no pisa datos si ya hay) |
+| `npm run informe -- 72` | Resumen de las últimas 72 h, solo lectura |
+| `npm run examen` | Examina al Vigía con años de datos de SOL |
+| `npm run pruebas` | Pruebas de estrés del motor, sin red ni base |
+| `npm run noche` | Corre el turno noche una vez |
 | `npm run typecheck` | Revisa tipos |

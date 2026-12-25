@@ -5,6 +5,7 @@ import type { Foto } from "@/lib/tipos";
 import Cuadre from "./Cuadre";
 import CuentaFomo, { CabeceraFomo } from "./CuentaFomo";
 import { C, H, HM, P, S, Sym, TC, Tabla, U, pr } from "./formato";
+import Equipo from "./Equipo";
 import Grafico from "./Grafico";
 import Orbita from "./Orbita";
 import Radar from "./Radar";
@@ -103,7 +104,7 @@ export default function Panel() {
         </span>
       </div>
       <div className="av" role="status">{aviso}</div>
-      {D && (real ? <CuentaFomo d={D} recargar={trae} /> : <Escritorio d={D} cerrar={(mint) => acc({ a: "cerrar", mint })} />)}
+      {D && (real ? <CuentaFomo d={D} recargar={trae} /> : <Escritorio d={D} cerrar={(mint) => acc({ a: "cerrar", mint })} rearmar={() => acc({ a: "rearmar" })} />)}
     </main>
   );
 }
@@ -129,7 +130,7 @@ function Cinta({ d }: { d: Foto }) {
   return <div className="tr" style={{ "--dur": Math.max(30, d.ev.slice(0, 18).length * 6) + "s" } as React.CSSProperties}>{items}</div>;
 }
 
-function Escritorio({ d, cerrar }: { d: Foto; cerrar: (mint: string) => void }) {
+function Escritorio({ d, cerrar, rearmar }: { d: Foto; cerrar: (mint: string) => void; rearmar: () => void }) {
   const g = d.total - d.capital, pg = (100 * g) / d.capital;
   const sp = d.sol && d.sol0 ? (d.sol / d.sol0 - 1) * 100 : null;
   const inv = d.pos.reduce((s, p) => s + p.usd, 0);
@@ -243,6 +244,7 @@ function Escritorio({ d, cerrar }: { d: Foto; cerrar: (mint: string) => void }) 
         <Grafico q={d.eq} capital={d.capital} />
       </section>
 
+      <Equipo d={d} rearmar={rearmar} />
       <Radar d={d} />
 
       <section className="pn s5">

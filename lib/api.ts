@@ -1,6 +1,7 @@
 // ---------------- DATOS PÚBLICOS ----------------
 import "server-only";
 import { DE_GECKO, LIQ_MIN, REDES, clave, partes } from "./config";
+import { regimen } from "./regimen";
 import type { Cadena, Contexto, Link, Mercado } from "./tipos";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -104,11 +105,19 @@ export class Api {
     return out;
   }
 
-  /** Estado general: variación de SOL en 24 h (CoinGecko) e índice de miedo y codicia (alternative.me). */
+  /** Estado general: variación de SOL en 24 h (CoinGecko), índice de miedo (alternative.me) y régimen (velas diarias de Coinbase). */
   async general(): Promise<Contexto> {
-    const sol = (await this.get("https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd&include_24hr_change=true")).solana.usd_24h_change;
-    const miedo = parseInt((await this.get("https://api.alternative.me/fng/?limit=1")).data[0].value, 10);
-    return { sol24: Math.round(sol * 10) / 10, miedo, t: ahora() };
+    const [g, f, v] = await Promise.all([
+      this.get("https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd&include_24hr_change=true"),
+      this.get("https://api.alternative.me/fng/?limit=1"),
+      this.get("https://api.exchange.coinbase.com/products/SOL-USD/candles?granularity=86400"),
+    ]);
+    const sol = Number(g.solana.usd_24h_change), miedo = parseInt(f.data[0].value, 10);
+    if (!Number.isFinite(sol) || !Number.isFinite(miedo)) throw new Error("respuesta inesperada");
+    const velas = (v as number[][]).slice(0, 20).reverse(); // vienen de la más nueva a la más vieja; la primera es la de hoy, sin cerrar
+    if (ahora() - velas.at(-1)![0] > 2 * 86400) throw new Error("velas de SOL viejas");
+    const { r, motivo } = regimen(velas.map((x) => num(x[4])), sol, miedo);
+    return { sol24: Math.round(sol * 10) / 10, miedo, t: ahora(), regimen: r, motivo };
   }
 
   /** Máximo histórico del par en dólares (velas diarias de GeckoTerminal, incluye el día de hoy). */
@@ -145,7 +154,7 @@ export function leerMercado(d: J, mint: string, par?: string | null, red = "sola
     simbolo: p.baseToken.symbol || mint.slice(0, 6), nombre: p.baseToken.name || "", par: p.pairAddress, url: p.url || "",
     dex: p.dexId, precio: num(p.priceUsd), liq: L(p), fdv: p.fdv || 0, vol: p.volume?.h1 || 0,
     compras: h1.buys || 0, ventas: h1.sells || 0, c5: ch.m5 || 0, c1h: ch.h1 || 0, c24: ch.h24 || 0,
-    edad: nac ? Math.round((Date.now() - nac) / 60000) : null, sol: red === "solana" ? sol : null, red,
+    edad: nac ? Math.round((Date.now() - nac) / 60000) : null, sol: red === "solana" ? sol : null, red, leido: ahora(),
   };
 }
 

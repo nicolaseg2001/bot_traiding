@@ -32,8 +32,10 @@ export function esquema(): Promise<void> {
     await s`create index if not exists eq_t on eq (t)`;
     await s`create table if not exists acciones (id bigserial primary key, a text not null, mint text, creada timestamptz default now())`;
     await s`create table if not exists bloqueo (nombre text primary key, hasta timestamptz not null)`;
+    await s`create table if not exists lab (id bigserial primary key, t0 double precision not null, t1 double precision not null, jugada text not null, firma text not null, regimen text not null, mint text, sim text, usd double precision, pct double precision not null, sol0 double precision, sol1 double precision, motivo text)`;
+    await s`create index if not exists lab_firma on lab (firma, t1)`;
     // Sin políticas: la API pública de Supabase (clave anónima) no puede leer ni escribir estas tablas.
-    for (const t of ["kv", "ev", "eq", "acciones", "bloqueo"]) await s.unsafe(`alter table ${t} enable row level security`);
+    for (const t of ["kv", "ev", "eq", "acciones", "bloqueo", "lab"]) await s.unsafe(`alter table ${t} enable row level security`);
   })().catch((e) => {
     g.__esquema = undefined;
     throw e;

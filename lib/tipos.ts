@@ -1,5 +1,7 @@
 // Tipos compartidos entre el motor (servidor) y el panel (navegador).
 
+import type { Regimen } from "./regimen";
+
 export type Estado = "ok" | "espera" | "veto";
 export type Resultado = [Estado, string];
 
@@ -9,6 +11,8 @@ export interface Mercado {
   simbolo: string; nombre: string; par: string; url: string; dex: string; precio: number; liq: number;
   fdv: number; vol: number; compras: number; ventas: number; c5: number; c1h: number; c24: number;
   edad: number | null; sol: number | null; red: string; ath?: number;
+  /** Cuándo se leyó este precio (segundos). */
+  leido?: number;
 }
 
 export interface Cadena {
@@ -28,11 +32,13 @@ export interface Posicion {
   entrada: number; precio: number; liq: number; liq0: number; pico: number; t: number; stop: number;
   vendido: number; cobrado: number; faltas: number; riesgo: string; h5: [number, number][]; cerrar: boolean;
   sin_ops?: boolean;
+  /** Con qué jugada de config.JUGADAS se compró. */
+  jugada?: string;
 }
 
 export interface Cerrada {
   mint: string; sim: string; url: string; abierta: number; cerrada: number; usd: number; cobrado: number;
-  ganancia: number; pct: number; motivo: string; riesgo: string;
+  ganancia: number; pct: number; motivo: string; riesgo: string; jugada?: string;
 }
 
 export interface Agente { rev: number; fren: number; ult: string }
@@ -44,9 +50,33 @@ export interface EstadoMotor {
   pos: Record<string, Posicion>; cerradas: Cerrada[]; obs: Record<string, Obs>; ag: Record<string, Agente>;
   dia: string | null; dia0: number; entradas: number[]; descartadas: string[];
   costos: Costos; costos_desde: number;
+  /** Saldo máximo alcanzado: de ahí se mide el freno total. */
+  maximo?: number;
+  /** Motivo del apagado del ESCUDO ("" = encendido). Solo lo levanta el botón "Rearmar" del panel. */
+  apagado?: string;
 }
 
-export interface Contexto { sol24: number; miedo: number; t: number }
+export interface Contexto { sol24: number; miedo: number; t: number; regimen?: Regimen; motivo?: string }
+
+/** Una prueba abierta del laboratorio. */
+export interface Prueba { p: Posicion; firma: string; regimen: Regimen; sol0: number }
+/** kv 'lab': pruebas abiertas y monedas ya probadas (clave "jugada|moneda"). */
+export interface LabEstado { pruebas: Record<string, Prueba>; vistos: Record<string, number> }
+/** Una prueba cerrada (tabla lab). pct = resultado neto de costos sobre lo invertido. */
+export interface OpLab {
+  t0: number; t1: number; jugada: string; firma: string; regimen: Regimen; mint: string; sim: string; usd: number;
+  pct: number; sol0: number; sol1: number; motivo: string;
+}
+export interface Veredicto {
+  jugada: string; n: number; media: number; acierto: number; bot: number; sol: number; dd: number; ddSol: number;
+  periodos: { desde: number; hasta: number; n: number; media: number; bot: number; sol: number }[];
+  porRegimen: Partial<Record<Regimen, { n: number; media: number }>>; aprobada: boolean; motivo: string;
+}
+/** Lo que decidió el equipo, para el panel. */
+export interface Equipo {
+  examen: Veredicto[]; abiertas: number; jugada: string | null; motivo: string; obligatorio: boolean;
+  apagado: string; parte: { t: number; texto: string } | null;
+}
 
 export interface Cuadre {
   capital: number; invertido: number; cobrado: number; caja: number; caja_dif: number; abiertas: number; saldo: number;
@@ -65,6 +95,7 @@ export interface Foto {
   cerradas: Cerrada[]; n: number; descartadas: number; gan: number; fees: { com: number; red: number };
   radar: { mint: string; res: Record<string, Resultado>; m: Mercado | null; c: Cadena | null; fin: boolean; t: number }[];
   ev: Evento[];
+  equipo: Equipo;
   fomo?: VistaFomo;
 }
 
