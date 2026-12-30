@@ -8,6 +8,7 @@
 - Las horas del negocio (horario cerrado, freno del día, CSV) usan `ZONA` de `lib/config.ts`, no la hora del servidor (Vercel está en UTC).
 - Una vuelta tiene que terminar en menos de 60 s (`maxDuration` en `app/api/tick/route.ts`).
 - El libro solo compra con una jugada que aprobó el examen (`EXAMEN_OBLIGATORIO`). No bajar los requisitos `EXAMEN_*` ni los límites del Escudo (`FRENO_DIA` 3%, `FRENO_TOTAL` 15%) para que "ande": solo si el dueño lo pide.
+- El libro invierte hasta el 90% en 15 monedas (6% cada una) y guarda el 10% (`RESERVA_PCT`), por pedido del dueño (30/12/2026). Cambiar el tamaño reinicia los exámenes.
 - Toda compra pasa por `escudo()` (`lib/escudo.ts`). Entrar y salir se calcula en `lib/posicion.ts`, que comparten el libro y el laboratorio: no duplicar esa lógica.
 - El laboratorio (kv 'lab' y tabla `lab`) no toca el saldo. Cambiar un número de una jugada en `JUGADAS` reinicia su examen, a propósito. Si se cambia la lógica de entrada, de salida o de costos sin cambiar un número, hay que agregar un número de versión a `firma()`.
 - No inventar precios, resultados ni ganancias; toda estimación se marca como supuesto.

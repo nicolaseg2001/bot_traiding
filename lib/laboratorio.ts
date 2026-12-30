@@ -10,10 +10,11 @@ import { abrir, salida } from "./posicion";
 import { NOMBRE_REGIMEN, type Regimen } from "./regimen";
 import type { LabEstado, Mercado, OpLab, Veredicto } from "./tipos";
 
-/** Identifica la versión exacta de una jugada y de los costos: si cambia un número, el examen empieza de cero. */
+/** Identifica la versión exacta de una jugada, de los costos y del tamaño de compra (cambia cuánto pesan los costos fijos
+ *  y cuánto cae el libro): si cambia un número, el examen empieza de cero. */
 export const firma = (j: string) => {
   const x = JUGADAS[j];
-  return [j, x.tipo, x.stop, +x.toma.toFixed(2), +x.trail.toFixed(2), x.minutos ?? "-", x.impulso ? "i" : "-", COMISION, COSTO_RED, LIQ_CAIDA, LAB_MAX_H, VUELTA_S].join("/");
+  return [j, x.tipo, x.stop, +x.toma.toFixed(2), +x.trail.toFixed(2), x.minutos ?? "-", x.impulso ? "i" : "-", COMISION, COSTO_RED, LIQ_CAIDA, LAB_MAX_H, VUELTA_S, +POSICION_PCT.toFixed(4)].join("/");
 };
 
 export const labNuevo = (): LabEstado => ({ pruebas: {}, vistos: {} });

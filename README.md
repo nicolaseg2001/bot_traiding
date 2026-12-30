@@ -33,6 +33,8 @@ El motor corre solo las 24 h. Vos hablás con el **coordinador**: `claude --agen
 | Diario | Registra cada decisión con su motivo y resultado | tablas `ev` y `lab` | `.claude/agents/diario.md` |
 | Coordinador | Un parte por día, a las 9 | `armarParte()`, panel y Telegram | `.claude/agents/coordinador.md` |
 
+**Presupuesto.** Invierte hasta el 90% del libro en 15 monedas a la vez (6% cada una) y el Escudo guarda siempre el 10% (`RESERVA_PCT` y `MAX_ABIERTAS` en `lib/config.ts`). Con mercado nervioso cada compra va a la mitad.
+
 **Examen.** El libro de $100 no compra hasta que una jugada apruebe: 100 pruebas, ganar después de costos, ganarle a tener SOL con menos caída, en 3 de 4 períodos y sin depender de sus 3 mejores operaciones. Además necesita 30 pruebas con ganancia en el régimen actual. Para volver a comprar sin examen: `EXAMEN_OBLIGATORIO = false` en `lib/config.ts`.
 
 **Telegram** (opcional): cargá `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en Vercel. Solo manda el parte, no acepta órdenes.

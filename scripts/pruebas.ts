@@ -1,6 +1,6 @@
 // Pruebas de estrés: rompe el motor a propósito, sin red y sin base de datos. Uso: npm run pruebas
 import assert from "node:assert/strict";
-import { CAPITAL, EXAMEN_MIN_OPS, JUGADAS, MAX_ABIERTAS, POSICION_PCT, PRECIO_VIEJO_S } from "../lib/config";
+import { CAPITAL, EXAMEN_MIN_OPS, JUGADAS, MAX_ABIERTAS, POSICION_PCT, PRECIO_VIEJO_S, RESERVA_PCT } from "../lib/config";
 import type { Api } from "../lib/api";
 import { escudo, type Orden } from "../lib/escudo";
 import { elegir, examinar, firma, labAbrir, labNuevo, labRevisar } from "../lib/laboratorio";
@@ -47,7 +47,7 @@ const casos: [string, () => Promise<string> | string][] = [
     pasa(20); await M.vigilar();
     const x = M.S.cerradas[0];
     assert.ok(x.pct < -75); cuadra(M);
-    return `vendió al precio que había (${x.pct.toFixed(0)}%), no al del stop (-5%). El tamaño chico limita el daño a $${(-x.ganancia).toFixed(2)}`;
+    return `vendió al precio que había (${x.pct.toFixed(0)}%), no al del stop (-5%). El tamaño de cada compra limita el daño a $${(-x.ganancia).toFixed(2)}`;
   }],
   ["Se retira la liquidez", async () => {
     const M = motor();
@@ -130,10 +130,26 @@ const casos: [string, () => Promise<string> | string][] = [
   ["Escudo: tamaño, stop y máximo de posiciones", () => {
     const b: Orden = { mint: "A", m: mercado(), usd: 2, stop: -5, ahora: seg(), freno: "", total: 100, caja: 100, abiertas: [], entradasHora: 0 };
     assert.equal(escudo(b), "");
-    for (const x of [{ usd: 3 }, { usd: NaN }, { stop: 0 }, { stop: NaN }, { caja: 1 }, { m: mercado({ precio: 0 }) }, { m: mercado({ leido: undefined }) },
+    for (const x of [{ usd: 100 * POSICION_PCT + 1 }, { caja: 100 * RESERVA_PCT + 1 }, { usd: NaN }, { stop: 0 }, { stop: NaN }, { caja: 1 }, { m: mercado({ precio: 0 }) }, { m: mercado({ leido: undefined }) },
       { m: mercado({ liq: 50 }) }, { abiertas: Array.from({ length: MAX_ABIERTAS }, (_, i) => "x" + i) }])
       assert.notEqual(escudo({ ...b, ...x }), "", JSON.stringify(x));
-    return "9 órdenes mal armadas, 9 bloqueadas";
+    return "10 órdenes mal armadas, 10 bloqueadas";
+  }],
+  ["Usa el 90% del libro y guarda el 10%", () => {
+    const M = motor();
+    for (let i = 0; i < MAX_ABIERTAS + 5; i++) M.comprar("M" + i, mercado(), "", "rapida");
+    const usado = CAPITAL - M.S.caja;
+    assert.equal(Object.keys(M.S.pos).length, MAX_ABIERTAS); cuadra(M);
+    assert.ok(usado > 0.85 * CAPITAL && M.S.caja >= RESERVA_PCT * CAPITAL - 0.01, `usado ${usado}`);
+    return `${MAX_ABIERTAS} monedas, $${usado.toFixed(2)} invertidos y $${M.S.caja.toFixed(2)} en reserva. Solo por costos el libro queda en $${M.total().toFixed(2)}`;
+  }],
+  ["La reserva no se toca aunque suban las posiciones", () => {
+    const M = motor();
+    for (let i = 0; i < MAX_ABIERTAS - 1; i++) M.comprar("M" + i, mercado(), "", "rapida");
+    for (const p of Object.values(M.S.pos)) p.precio = 2; // el libro vale más, así que la reserva también tiene que ser mayor
+    M.comprar("Z", mercado(), "", "rapida");
+    assert.equal(M.S.pos.Z, undefined); assert.match(Object.keys(M.bloqueos)[0], /Reserva/);
+    return `bloqueada: "${Object.keys(M.bloqueos)[0]}"`;
   }],
   ["Caída libre: no compra pero el laboratorio sigue", () => {
     const M = motor(); M.ctx!.regimen = "caida_libre";

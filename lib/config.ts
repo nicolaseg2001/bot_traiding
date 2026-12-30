@@ -1,7 +1,9 @@
 // ---------------- AJUSTES (todos los límites están acá) ----------------
 export const CAPITAL = 100.0; // dólares virtuales iniciales
-export const POSICION_PCT = 0.02; // 2% del libro actual: en memecoins se supone que cada compra se puede perder entera
-export const MAX_ABIERTAS = 5; // posiciones al mismo tiempo
+export const RESERVA_PCT = 0.1; // ESCUDO: 10% del libro que nunca se invierte
+export const MAX_ABIERTAS = 15; // monedas al mismo tiempo: el 90% restante se reparte en partes iguales entre ellas
+/** Tamaño de cada compra: 90% / 15 = 6% del libro. Cada compra se puede perder entera: con menos monedas, cada golpe pega más fuerte. */
+export const POSICION_PCT = (1 - RESERVA_PCT) / MAX_ABIERTAS;
 /** Qué estrategia usa el motor:
  *  "rapida"   = entra solo si el precio viene subiendo en los últimos escaneos y sale enseguida:
  *               pérdida chica (RAPIDA_STOP), asegura ganancia apenas llega a RAPIDA_TOMA y no espera más de RAPIDA_MIN.
@@ -16,7 +18,7 @@ export const RAPIDA_SUBA_VIEJA = 10;
 // derivados (no tocar): el seguimiento es un tercio de la toma; la protección se arma a la mitad de la toma
 export const RAPIDA_TRAIL = RAPIDA_TOMA / 3; // % de caída desde el máximo que se tolera una vez alcanzada la toma
 export const RAPIDA_IMPULSO = 3; // escaneos seguidos con precio en suba para entrar (cada escaneo son VUELTA_S segundos)
-export const MAX_ENTRADAS_HORA = ESTRATEGIA === "rapida" ? 12 : 6; // entradas nuevas por hora (la rápida rota más)
+export const MAX_ENTRADAS_HORA = ESTRATEGIA === "rapida" ? 60 : 6; // entradas nuevas por hora (15 monedas de hasta 10 min cada una pueden rotar 90 veces)
 export const SLIPPAGE_MAX = 0.03; // deslizamiento máximo permitido
 export const ESCANEO_S = 20; // segundos entre escaneos de monedas nuevas
 export const GUARDIA_S = 5; // segundos entre controles de posiciones abiertas
